@@ -239,3 +239,80 @@ workload,implementation,n,resident_ns_per_element,end_to_end_ns_per_element,gpu_
 "6D bivector × vector","Seagrass GPU, interpreted",4000000,1.197101,111.104975,1.19416,0
 "6D bivector × vector","Seagrass CPU, 1 thread",4000000,24.3807,,,
 "6D bivector × vector","Seagrass CPU, rayon",4000000,10.095725,,,
+"18D vector × vector","Seagrass GPU, specialised",1048576,0.9856853485107423,941.6431427001953,0.95440673828125,0.00000012378978908600402
+"18D vector × vector","Seagrass GPU, interpreted",1048576,1.2719707489013672,821.830940246582,1.2181396484375,0.00000018568468362900603
+"18D vector × vector","Seagrass GPU, tree kernel",1048576,1.3605976104736328,786.5046501159668,1.3609619140625,0.00000024757957817200804
+"18D vector × vector","Seagrass CPU, 1 thread",1048576,106.13460540771484,,,
+"18D vector × vector","Seagrass CPU, rayon",1048576,51.242733001708984,,,
+"18D vector × vector","Seagrass SIMD, 1 thread",1048576,85.74161529541016,,,
+"18D vector × vector","Seagrass SIMD, rayon",1048576,53.48701477050781,,,
+"18D vector × vector","Seagrass GPU, specialised",8192,2.36529541015625,586.5997314453125,0.84375,0.00000012017102335448726
+"18D vector × vector","Seagrass GPU, interpreted",8192,3.5390014648437504,611.5814208984375,1.92578125,0.00000016022802640236478
+"18D vector × vector","Seagrass GPU, tree kernel",8192,3.938858032226562,629.6600341796875,2.05859375,0.00000016022802640236478
+"18D vector × vector","Seagrass CPU, 1 thread",8192,43.78509521484375,,,
+"18D vector × vector","Seagrass CPU, rayon",8192,55.968666076660156,,,
+"18D vector × vector","Seagrass SIMD, 1 thread",8192,30.700397491455075,,,
+"18D vector × vector","Seagrass SIMD, rayon",8192,48.899078369140625,,,
+"18D bivector × vector","Seagrass GPU, specialised",262144,5.201408386230469,4723.158264160156,5.14306640625,0.0000001849414985599651
+"18D bivector × vector","Seagrass GPU, interpreted",262144,9.679450988769531,4200.560760498047,9.46044921875,0.0000001849414985599651
+"18D bivector × vector","Seagrass GPU, tree kernel",262144,8.069061279296877,4352.474594116211,7.8734130859375,0.0000001849414985599651
+"18D bivector × vector","Seagrass CPU, 1 thread",262144,889.9253845214844,,,
+"18D bivector × vector","Seagrass CPU, rayon",262144,319.9932098388672,,,
+"18D bivector × vector","Seagrass SIMD, 1 thread",262144,665.6074523925781,,,
+"18D bivector × vector","Seagrass SIMD, rayon",262144,314.28489685058594,,,
+"18D bivector × vector","Seagrass GPU, specialised",8192,7.440765380859376,3135.31494140625,5.19140625,0.00000013731612114042946
+"18D bivector × vector","Seagrass GPU, interpreted",8192,12.987365722656248,3839.6240234375,10.80078125,0.00000020597418881607155
+"18D bivector × vector","Seagrass GPU, tree kernel",8192,12.49560546875,3390.29541015625,10.03125,0.00000020597418881607155
+"18D bivector × vector","Seagrass CPU, 1 thread",8192,608.8409423828125,,,
+"18D bivector × vector","Seagrass CPU, rayon",8192,171.97036743164063,,,
+"18D bivector × vector","Seagrass SIMD, 1 thread",8192,515.0466918945313,,,
+"18D bivector × vector","Seagrass SIMD, rayon",8192,156.60018920898438,,,
+"18D bivector × bivector","Seagrass GPU, specialised",65536,44.10357666015625,16433.041381835938,43.84423828125,0.0000005749822662437509
+"18D bivector × bivector","Seagrass GPU, interpreted",65536,80.1265869140625,16910.357666015625,79.08154296875,0.0000004181689519100473
+"18D bivector × bivector","Seagrass GPU, tree kernel",65536,44.60501098632813,15067.652893066406,43.20361328125,0.0000005749822662437509
+"18D bivector × bivector","Seagrass CPU, 1 thread",65536,5627.748107910156,,,
+"18D bivector × bivector","Seagrass CPU, rayon",65536,1263.9389038085938,,,
+"18D bivector × bivector","Seagrass SIMD, 1 thread",65536,3675.6622314453125,,,
+"18D bivector × bivector","Seagrass SIMD, rayon",65536,1288.7435913085938,,,
+"18D bivector × bivector","Seagrass GPU, specialised",8192,56.80517578125001,16109.5947265625,51.97265625,0.0000005121362960380793
+"18D bivector × bivector","Seagrass GPU, interpreted",8192,111.675537109375,15164.35546875,94.71875,0.0000005690403668268118
+"18D bivector × bivector","Seagrass GPU, tree kernel",8192,56.64892578125,15211.36474609375,53.15234375,0.0000005121362960380793
+"18D bivector × bivector","Seagrass CPU, 1 thread",8192,6063.4765625,,,
+"18D bivector × bivector","Seagrass CPU, rayon",8192,1303.13720703125,,,
+"18D bivector × bivector","Seagrass SIMD, 1 thread",8192,3596.08154296875,,,
+"18D bivector × bivector","Seagrass SIMD, rayon",8192,1445.574951171875,,,
+"18D trivector × vector","Seagrass GPU, specialised",65536,178.24688720703125,19840.47393798828,91.130859375,0.00000020110698528696958
+"18D trivector × vector","Seagrass GPU, interpreted",65536,204.8457336425781,16273.587036132813,184.01611328125,0.00000020110698528696958
+"18D trivector × vector","Seagrass GPU, tree kernel",65536,92.36224365234375,17560.51788330078,89.056640625,0.00000020110698528696958
+"18D trivector × vector","Seagrass CPU, 1 thread",65536,4285.990905761719,,,
+"18D trivector × vector","Seagrass CPU, rayon",65536,1444.88525390625,,,
+"18D trivector × vector","Seagrass SIMD, 1 thread",65536,3224.627685546875,,,
+"18D trivector × vector","Seagrass SIMD, rayon",65536,1414.6621704101563,,,
+"18D trivector × vector","Seagrass GPU, specialised",8192,105.051513671875,16034.53369140625,100.66015625,0.00000029499935294552415
+"18D trivector × vector","Seagrass GPU, interpreted",8192,133.69091796875,14027.783203125,123.09375,0.00000022124950760371576
+"18D trivector × vector","Seagrass GPU, tree kernel",8192,108.121826171875,14840.1611328125,101.66796875,0.00000029499935294552415
+"18D trivector × vector","Seagrass CPU, 1 thread",8192,3403.2958984375,,,
+"18D trivector × vector","Seagrass CPU, rayon",8192,1401.37939453125,,,
+"18D trivector × vector","Seagrass SIMD, 1 thread",8192,2411.43798828125,,,
+"18D trivector × vector","Seagrass SIMD, rayon",8192,1425.750732421875,,,
+"18D trivector × trivector","Seagrass GPU, specialised",8192,7382.095703125,153445.00732421875,7464.703125,0.0000011040384606531006
+"18D trivector × trivector","Seagrass GPU, interpreted",8192,48192.173095703125,229501.92871093747,47066.20703125,0.0000010538549304328626
+"18D trivector × trivector","Seagrass GPU, tree kernel",8192,35915.60205078125,219210.693359375,35738.97265625,0.0000011040384606531006
+"18D trivector × trivector","Seagrass CPU, 1 thread",8192,200869.66552734375,,,
+"18D trivector × trivector","Seagrass CPU, rayon",8192,33442.333984375,,,
+"18D trivector × trivector","Seagrass SIMD, 1 thread",8192,108860.4248046875,,,
+"18D trivector × trivector","Seagrass SIMD, rayon",8192,19709.130859375,,,
+"18D rotor on vectors by value, grade 1","Seagrass GPU, specialised",1048576,4.575422286987306,272.7914810180664,0.181854248046875,0.00000028571480470418464
+"18D rotor on vectors by value, grade 1","Seagrass GPU, interpreted",1048576,5.873910903930665,238.07134628295898,1.59869384765625,0.00000035714353430194024
+"18D rotor on vectors by value, grade 1","Seagrass GPU, tree kernel",1048576,5.871437072753906,240.08569717407224,2.17071533203125,0.00000035714353430194024
+"18D rotor on vectors by value, grade 1","Seagrass CPU, 1 thread",1048576,84.16109085083008,,,
+"18D rotor on vectors by value, grade 1","Seagrass CPU, rayon",1048576,25.564861297607422,,,
+"18D rotor on vectors by value, grade 1","Seagrass SIMD, 1 thread",1048576,78.12004089355469,,,
+"18D rotor on vectors by value, grade 1","Seagrass SIMD, rayon",1048576,24.292850494384766,,,
+"18D rotor on vectors by value, grade 1","Seagrass GPU, specialised",8192,24.1654052734375,341.04461669921875,1.34375,0.00000023596901144173899
+"18D rotor on vectors by value, grade 1","Seagrass GPU, interpreted",8192,22.587158203125,286.9743347167969,1.4140625,0.00000031462533911508217
+"18D rotor on vectors by value, grade 1","Seagrass GPU, tree kernel",8192,22.47833251953125,317.28363037109375,1.25,0.00000031462533911508217
+"18D rotor on vectors by value, grade 1","Seagrass CPU, 1 thread",8192,57.83252716064453,,,
+"18D rotor on vectors by value, grade 1","Seagrass CPU, rayon",8192,51.85108184814453,,,
+"18D rotor on vectors by value, grade 1","Seagrass SIMD, 1 thread",8192,63.58966827392579,,,
+"18D rotor on vectors by value, grade 1","Seagrass SIMD, rayon",8192,50.065040588378906,,,

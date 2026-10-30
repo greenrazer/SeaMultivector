@@ -1,6 +1,6 @@
 # Seagrass Math
 
-Sparse geometric algebra for Rust. Pick any signature up to 6 dimensions, at compile time or at runtime, build any multivector, and pay only for the basis blades you use.
+Sparse geometric algebra for Rust. Pick any signature up to 18 dimensions, at compile time or at runtime, build any multivector, and pay only for the basis blades you use.
 
 ```rust
 use seagrass_math::prelude::*;
@@ -16,10 +16,10 @@ assert_eq!(ab.to_string(), "6,0,0>3e15 + 6e25 + e16 + 2e26");
 assert_eq!(ab.iter().count(), 4);
 ```
 
-* Any signature (p, q, r) from 3 to 6 dimensions, fixed at compile time or chosen at runtime, including null basis vectors for projective geometry
-* Sparse values: a bitset of the blades present plus only their coefficients, stored inline up to 16 blades
+* Any signature (p, q, r) from 3 to 18 dimensions, fixed at compile time or chosen at runtime, including null basis vectors for projective geometry
+* Sparse values: a bitset of the blades present plus only their coefficients, stored inline up to 16 blades; from 7 dimensions up the bitset is [a tree of 64-bit words](ARCHITECTURE.md#beyond-six-dimensions-a-tree-of-bitsets)
 * Products whose structure comes from [multiplying a whole bitset of blades at once](ARCHITECTURE.md#the-trick-multiply-a-whole-set-of-blades-at-once), worked out once per pair of operand structures and cached
-* Geometric, outer, regressive, inner, contraction, and sandwich products as operators
+* Geometric, outer, regressive, inner, contraction, and sandwich products as operators, and products that compute only the grades you ask for
 * Motors, flectors, and versors whose grade parity is checked at compile time, in any algebra
 * A PGA3D toolkit with points, planes, lines, join and meet, `exp` and `log`, and nalgebra conversions
 * Batches of millions of values, run from the same plans on every core, with explicit SIMD instructions, or on a GPU through wgpu
@@ -60,7 +60,7 @@ The result is a library that is several times faster than a dense general librar
 
 ```toml
 [dependencies]
-seagrass-math = "0.2"
+seagrass-math = "0.3"
 ```
 
 The default `nalgebra` feature adds the PGA3D conversions to and from nalgebra matrices, vectors, and dual quaternions; turn it off with `default-features = false` if you do not need them. Three more features are off by default: `rayon` splits batch products across every core, `simd` runs them with explicit SIMD instructions chosen when the program runs (AVX-512, AVX2, SSE, or NEON), and `gpu` runs them on a GPU through wgpu.
@@ -106,17 +106,18 @@ assert_eq!(event.to_string(), "1,3,0>2e1 + e2");
 
 A compile-time signature costs nothing at runtime, and mixing two of them is a type error. A runtime signature is 3 bytes in every value and is checked when two values meet.
 
-| Metric type                | Signature fixed  | Examples                                                                        |
-|----------------------------|------------------|---------------------------------------------------------------------------------|
-| `Signature<P, Q, R>`       | At compile time  | `Euclid3`, `Pga3` (3, 0, 1), `Cga3` (4, 1, 0), `Sta` (1, 3, 0), `Signature<3, 3, 0>` |
-| `Dynamic<B>`, `Dyn3`..`Dyn6` | At runtime       | `"3>"` Euclidean 3D, `"2,0,1>"` PGA 2D, `"5,1>"` CGA 4D                          |
+| Metric type                   | Signature fixed  | Examples                                                                                                   |
+|-------------------------------|------------------|------------------------------------------------------------------------------------------------------------|
+| `Signature<P, Q, R>`          | At compile time  | `Euclid3`..`Euclid18`, `Pga2`..`Pga17` (n, 0, 1), `Cga2`..`Cga16` (n + 1, 1, 0), `Qcga` (9, 6, 0), `Sta` (1, 3, 0), `Signature<3, 3, 0>` |
+| `Dynamic<B>`, `Dyn3`..`Dyn18` | At runtime       | `"3>"` Euclidean 3D, `"2,0,1>"` PGA 2D, `"5,1>"` CGA 4D, `"17,1>"` CGA 16D                                   |
 
-The dimension p + q + r picks the bitset type: `u8` for 3D (8 blades), `u16` for 4D, `u32` for 5D, and `u64` for 6D. Basis vectors are numbered from 1 and ordered positive, then negative, then null, so in (3, 0, 1) e4 is the null projective vector that many PGA texts call e0. `T` is `f32` or `f64`.
+The dimension p + q + r picks the bitset type: `u8` for 3D (8 blades), `u16` for 4D, `u32` for 5D, `u64` for 6D, and from 7 to 18 dimensions `BladeTree<N>`, a tree of 64-bit words. Every signature up to 18 dimensions works both ways. Basis vectors are numbered from 1 and ordered positive, then negative, then null, so in (3, 0, 1) e4 is the null projective vector that many PGA texts call e0. `T` is `f32` or `f64`.
 
 ### String syntax
 
 * Terms look like `2.5e13` or `-e124`, and a bare number such as `3` is the scalar part. There is no exponent notation: `1e5` is the blade e5.
 * Basis vectors inside a blade must be ascending, so `e13` is valid and `e31` is rejected.
+* Above e9, a blade's vectors are numbers joined by `_`: `e1_10_18` is e1 e10 e18. A single vector above 9 takes a leading `_`, as in `e_12`, because `e12` is e1 e2. `Display` writes this form only for blades with a vector above 9.
 * An empty right-hand side, as in `"3>"`, is the zero multivector.
 * The `p,q,r>` prefix is required for runtime metrics and optional for compile-time ones, where it must match.
 * `Display` writes the same syntax, so `value.to_string().parse()` gives back an equal value.
@@ -158,6 +159,46 @@ assert_eq!(distance_squared, 25.0);
 ```
 
 [`examples/four_algebras.rs`](examples/four_algebras.rs) runs one generic function in four algebras chosen by metric strings: it rotates a vector, translates a point, boosts an event, and dilates a conformal point.
+
+### Up to 18 dimensions
+
+Larger models work the same way. In quadric conformal geometric algebra, R⁹˒⁶, every quadric surface of space is a single vector, and in the conformal model of R¹⁶, (17, 1, 0), rotors move points as they do in 3D.
+
+```rust
+use std::f64::consts::FRAC_PI_4;
+use seagrass_math::prelude::*;
+
+// QCGA, (9, 6, 0): e1 to e3 span space, and six null pairs e∞i = e(3+i) + e(9+i) and
+// eoi = (e(9+i) - e(3+i)) / 2 carry the quadratic terms.
+let q = |s: &str| Multivector::<f64, Qcga>::from_str(s).unwrap();
+let inf = |i: u32| q(&format!("e{} + e_{}", 3 + i, 9 + i));
+let origin = |i: u32| q(&format!("0.5e_{} - 0.5e{}", 9 + i, 3 + i));
+let point = |x: f64, y: f64, z: f64| {
+    q("e1") * x + q("e2") * y + q("e3") * z
+        + inf(1) * (0.5 * x * x) + inf(2) * (0.5 * y * y) + inf(3) * (0.5 * z * z)
+        + inf(4) * (x * y) + inf(5) * (x * z) + inf(6) * (y * z)
+        + origin(1) + origin(2) + origin(3)
+};
+// The ellipsoid x² + 2y² + 3z² = 12, whose inner product with a point is its value there.
+let ellipsoid = origin(1) * -2.0 + origin(2) * -4.0 + origin(3) * -6.0
+    + (inf(1) + inf(2) + inf(3)) * 4.0;
+assert_eq!((&point(1.0, 2.0, -1.0) | &ellipsoid).scalar(), 0.0); // on the surface
+assert_eq!((&point(1.0, 1.0, 1.0) | &ellipsoid).scalar(), -6.0); // inside: 1 + 2 + 3 - 12
+
+// Conformal 16D: turn the point 3e1 by 90° toward e16, about the origin.
+let c = |s: &str| Multivector::<f64, Cga16>::from_str(s).unwrap();
+let (n_inf, n_0) = (c("e_17 + e_18"), c("0.5e_18 - 0.5e_17"));
+let up = |x: Multivector<f64, Cga16>| {
+    let half_square = 0.5 * (&x | &x).scalar();
+    x + &n_inf * half_square + &n_0
+};
+let rotor = (c("e1_16") * -FRAC_PI_4).exp();
+let mut turned = rotor.sandwich(&up(c("3e1")));
+turned.simplify();
+assert_eq!(turned, up(c("3e_16")));
+```
+
+A product's plan lists every multiply-add, so plans are capped at 2²⁴ entries; `try_product` returns `PlanError::TooLarge` where the operators would panic. Products that keep only some grades, such as `a.product_kept(Product::Geometric, &b, Grades::only(2))`, plan only those grades: in 18D a bivector times a bivector keeping grade 2 has 4,896 multiply-adds instead of 23,409.
 
 ### Projective geometry for graphics
 
@@ -248,6 +289,8 @@ assert_eq!(moved.points_to_euclidean()[3], Vector3::new(3.0, 1.0, 0.0));
 
 On the GPU, products queue into one submission and their results stay in device memory until downloaded, so a chain of products never crosses the bus. Batches below 20,000 elements stay on the CPU, where they are faster ([benchmarks](BENCHMARKS.md#batches-on-the-gpu-and-the-cpu)). The GPU backend tries Vulkan first, then Metal, DX12, and OpenGL; set `WGPU_BACKEND` to choose.
 
+Every backend also keeps only the grades you ask for (`product_kept`, `sandwich_kept`), and applies one value to a whole batch (`product_by_value`, `product_by_value_rhs`, `sandwich_by_value`, and their `_kept` forms): the plan is summed with the shared value once, into a matrix that every element multiplies. One 18D rotor applied to vectors, keeping grade 1, is an 18 × 18 matrix.
+
 ## API overview
 
 ### Types
@@ -299,6 +342,8 @@ Most unary operations come in two forms: one returns a new value and the other w
 
 Other helpers include `get(index)`, `scalar()`, and `pseudoscalar()` for coefficients, `grade(k)` for a grade part, `iter()` and `iter_mut()` over the stored blades, `sandwich(x)`, `inverse()` and `apply(x)` on typed values, and cleanup with `remove_zeros()`, `remove_approx_zeros(eps)`, `round_to_decimals(n)`, and `simplify()`. Values are built with `from_str`, `zero`, `from_scalar`, `basis`, `from_blades`, and `from_parts`.
 
+`product_kept(op, &b, grades)` and `sandwich_kept(&x, grades)` compute only the blades of the given grades, and `try_product`, `try_sandwich` and their `_kept` forms return `PlanError::TooLarge` instead of panicking when a plan would pass the entry cap.
+
 ### PGA3D
 
 | Type                       | Highlights                                                                                                                                       |
@@ -335,7 +380,7 @@ Here is how Seagrass sits next to some well-known geometric algebra libraries, b
 
 | Library                                                           | Language   | Algebras                                          | Algebra chosen                  | Values                                            | SIMD         |
 |-------------------------------------------------------------------|------------|---------------------------------------------------|---------------------------------|---------------------------------------------------|--------------|
-| **Seagrass**                                                      | Rust       | Any (p, q, r) in 3 to 6 dimensions                | At compile time or at runtime   | Any multivector, stored sparsely                  | Batches only |
+| **Seagrass**                                                      | Rust       | Any (p, q, r) in 3 to 18 dimensions               | At compile time or at runtime   | Any multivector, stored sparsely                  | Batches only |
 | [geometric_algebra](https://github.com/Lichtso/geometric_algebra) | Rust       | Prebuilt PGAs up to 3D, others from its generator | By code generation              | Generated types and a general multivector         | Yes          |
 | [clifford](https://github.com/DevonMorris/clifford)               | Rust       | 15 prebuilt algebras plus signature types         | At compile time                 | Specialized types and a dense generic multivector | No           |
 | [g3](https://github.com/wrnrlr/g3)                                | Rust       | PGA 3D                                            | Built in                        | Predefined object types                           | Yes, nightly |
@@ -350,17 +395,18 @@ Two things set Seagrass apart in that list.
 * It is the only Rust library here that can pick the signature at runtime and stores arbitrary multivectors sparsely. The general-purpose Rust crates fix the algebra at compile time or through a generator, and the SIMD-focused ones offer a fixed menu of types.
 * Its closest relative is kingdon, which also exploits sparsity at runtime but generates and compiles code for each new combination of input blades. Seagrass gets the same structural information from bit operations and caches it as a plan, so there is no code-generation step on first use, and it runs as native Rust.
 
-If you need more than 6 dimensions, ganja.js, kingdon, or the Python clifford package handle larger algebras.
+Beyond 18 dimensions, ganja.js, kingdon, or the Python clifford package handle larger algebras.
 
 ## Status and limitations
 
 * Seagrass is pre-1.0, so expect API changes; deprecated names stay for at least one release.
-* Dimensions run from 3 to 6, one bitset width per dimension.
+* Dimensions run from 3 to 18: one machine word of blades up to 6D, a tree of words above.
+* A plan lists every multiply-add and is capped at 2²⁴ entries, 128 MiB. Dense products of high-dimensional values pass it (an 18D value of 4,160 blades times itself needs 17 million), and there is no dense engine to fall back on: the operators panic with the count, `try_product` returns it, and keeping fewer grades shrinks the plan.
 * Plans are cached per thread. A thread that meets more than 4,096 distinct structure pairs clears its cache and rebuilds plans as needed, which costs a few microseconds each.
-* Values with more than 16 stored blades (only possible in 5D and 6D) keep their coefficients on the heap.
+* Values with more than 16 stored blades (possible from 5D up) keep their coefficients on the heap.
 * Operands with different runtime metrics panic; compile-time signatures make that a type error instead.
 * The SIMD backend has kernels for `f32` and `f64`; other coefficient types run the `CpuBackend` loops. Its tests ran on SSE2, SSE4.2, and AVX2; the AVX-512 and NEON paths are compiled from the same code by fearless_simd but have not run on such hardware.
-* The GPU backend computes in `f32` only, and each batch shares one set of blades across its values. It compiles a shader the first time it meets a pair of blade sets, which blocked for 1 to 10 ms on the benchmark machine; `ShaderMode::Interpreted` avoids that at a fifth to a sixth of the speed.
+* The GPU backend computes in `f32` only, and each batch shares one set of blades across its values. It compiles a shader the first time it meets a pair of blade sets, which blocked for 1 to 10 ms on the benchmark machine, and in 7D to 18D rebuilds its tree kernel whenever a product needs a 6D leaf plan the kernel lacks, which takes up to several hundred milliseconds once a signature has collected hundreds of them; `ShaderMode::Interpreted` never compiles per plan.
 * On the Windows machine behind these benchmarks, wgpu 30 could not create a DX12 device, which is why the backend tries Vulkan first.
 
 ## Running the tests
@@ -369,9 +415,12 @@ If you need more than 6 dimensions, ganja.js, kingdon, or the Python clifford pa
 cargo test
 cargo bench --bench products   # single-value timings
 cargo bench --bench compare    # single values against other crates
+cargo bench --bench high_dimensions  # single 18D values
 cargo test --release --features gpu,rayon,simd                              # batches on every core, with SIMD, and on the GPU
 cargo run --release --example gpu_bench --features gpu,rayon,simd           # the batch tables in BENCHMARKS.md
 cargo run --release --example gpu_bench --features gpu,rayon,simd -- --cpu  # the CPU and SIMD batch tables, without a GPU
+cargo run --release --example gpu_bench --features gpu,rayon,simd -- --18d  # the 18D rows alone
+SEAGRASS_GPU_TEST_LIMITS=1 cargo test --release --features gpu --test gpu   # the GPU tests at 16 KiB of workgroup memory, without subgroups
 ```
 
-Golden values cover products under Euclidean, projective, hyperbolic, and mixed signatures such as (3, 1, 1) in up to 6 dimensions, duals with two null vectors as in (3, 0, 2), parsing, `exp` and `log`, nalgebra conversions, and PGA camera projections. Property tests check associativity, reversion, duals, complements, quadratic forms, and the `Display` round trip on random values in twelve signatures. In all 74 signatures from 3 to 6 dimensions, at compile time and at runtime, every product, dual, complement, and reversion is checked twice: against a reference in the tests that multiplies blades by hand, and against golden values computed once by an independent implementation and stored in `tests/fixtures/golden`, one file per signature. Every cached plan is also checked against the per-call product it replaces.
+Golden values cover products under Euclidean, projective, hyperbolic, and mixed signatures such as (3, 1, 1) in up to 6 dimensions, duals with two null vectors as in (3, 0, 2), parsing, `exp` and `log`, nalgebra conversions, and PGA camera projections. Property tests check associativity, reversion, duals, complements, quadratic forms, and the `Display` round trip on random values in twelve signatures up to 6D and five from 15 to 18 dimensions. In all 74 signatures from 3 to 6 dimensions, at compile time and at runtime, every product, dual, complement, and reversion is checked twice: against a reference in the tests that multiplies blades by hand, and against golden values computed once by an independent implementation and stored in `tests/fixtures/golden`, one file per signature. The same golden files exist for (18, 0, 0), (17, 1, 0) and QCGA's (9, 6, 0), with structured cases such as a rotor and a bivector, and a QCGA point and quadric. From 7 to 18 dimensions every tree plan is checked bit for bit against the plain product of each blade pair, and every cached plan against the per-call product it replaces.

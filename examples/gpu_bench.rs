@@ -5,6 +5,7 @@
 //! cargo run --release --example gpu_bench --features gpu,rayon,simd -- --quick  # up to 100k elements
 //! cargo run --release --example gpu_bench --features gpu,rayon,simd -- --cpu    # CPU rows only
 //! cargo run --release --example gpu_bench --features gpu,rayon,simd -- --chart  # redraw the chart from the CSV
+//! cargo run --release --example gpu_bench --features gpu,rayon,simd -- --18d    # the 18D rows alone
 //! ```
 //!
 //! Every row reports elements per second with the data already where it is computed (GPU rows:
@@ -21,7 +22,7 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 use seagrass_math::prelude::*;
-use seagrass_math::{BladeSet, Dyn5, GpuBatch};
+use seagrass_math::{BladeSet, BladeTree, Dyn5, GpuBatch, WordSet};
 use wgpu::util::DeviceExt;
 
 const SIZES: [usize; 5] = [1_000, 10_000, 100_000, 1_000_000, 4_000_000];
@@ -58,11 +59,12 @@ fn seconds_per_call(mut f: impl FnMut()) -> f64 {
     samples[2]
 }
 
-/// Keeps a GPU busy for about 200 ms, so it leaves the low clocks it drops to while the CPU rows
-/// run; without this, the first GPU samples after CPU work measure the clock ramp.
+/// Keeps a GPU busy for 250 ms, so it leaves the low clocks it drops to while the CPU rows run or
+/// a long shader compiles; with less, the first GPU samples after such a pause measure the clock
+/// ramp.
 fn warm_up(mut f: impl FnMut()) {
     let start = Instant::now();
-    while start.elapsed().as_secs_f64() < 0.2 {
+    while start.elapsed().as_secs_f64() < 0.25 {
         f();
     }
 }
@@ -166,7 +168,11 @@ fn time_gpu<M: Metric>(
 ) -> Measurement {
     let n = lhs.len();
     let (a, b) = (gpu.upload(lhs), gpu.upload(rhs));
-    let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades(), n));
+    let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades().clone(), n));
+    // The first call compiles the kernels, while the GPU idles and drops its clocks, so the
+    // warm-up starts after it.
+    run(gpu, &a, &b, &mut out);
+    gpu.finish();
     warm_up(|| {
         for _ in 0..QUEUED {
             run(gpu, &a, &b, &mut out);
@@ -183,7 +189,7 @@ fn time_gpu<M: Metric>(
     let max_difference = Some(max_difference(&gpu.download(&out), cpu));
     let end_to_end = seconds_per_call(|| {
         let (a, b) = (gpu.upload(lhs), gpu.upload(rhs));
-        let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades(), n));
+        let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades().clone(), n));
         run(gpu, &a, &b, &mut out);
         black_box(gpu.download(&out));
     });
@@ -256,6 +262,18 @@ impl Host {
         match self {
             Host::Cpu(cpu) => cpu.sandwich_into(versors, operands, out),
             Host::Simd(simd) => simd.sandwich_into(versors, operands, out),
+        }
+    }
+
+    fn sandwich_by_value_kept<M: Metric>(
+        self,
+        versor: &Multivector<f32, M>,
+        operands: &Batch<f32, M>,
+        grades: Grades,
+    ) -> Batch<f32, M> {
+        match self {
+            Host::Cpu(cpu) => cpu.sandwich_by_value_kept(versor, operands, grades),
+            Host::Simd(simd) => simd.sandwich_by_value_kept(versor, operands, grades),
         }
     }
 }
@@ -893,7 +911,7 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
     );
 
     let six = Dyn6::new(6, 0, 0).unwrap();
-    let (bivectors, vectors) = (<u64 as BladeSet>::GRADE[2], <u64 as BladeSet>::GRADE[1]);
+    let (bivectors, vectors) = (<u64 as WordSet>::GRADE[2], <u64 as WordSet>::GRADE[1]);
     let (a, b) = (
         Batch::from_planes(six, bivectors, n, batch(bivectors, 6)).unwrap(),
         Batch::from_planes(six, vectors, n, batch(vectors, 6)).unwrap(),
@@ -918,6 +936,104 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
         |backend, out| backend.product_into(Product::Geometric, &a, &b, out),
         rows,
     );
+}
+
+/// The blades of an 18D algebra whose grade is `grade`.
+fn grade_18(grade: u32) -> BladeTree<18> {
+    (0..1_u32 << 18)
+        .filter(|b| b.count_ones() == grade)
+        .fold(BladeTree::default(), |set, b| {
+            set.union(&BladeTree::from_index(BladeIndex::new(b)))
+        })
+}
+
+/// The 18D products of `research.md` section 8.3, in signature (17, 1, 0), at the batch sizes
+/// it measured them at and at 8,192: each the largest power of two whose output fits 1 GiB.
+fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>) {
+    let metric = Dyn18::new(17, 1, 0).unwrap();
+    let (vectors, bivectors, trivectors) = (grade_18(1), grade_18(2), grade_18(3));
+    let workloads: [(&'static str, &BladeTree<18>, &BladeTree<18>, usize); 5] = [
+        ("18D vector × vector", &vectors, &vectors, 1 << 20),
+        ("18D bivector × vector", &bivectors, &vectors, 1 << 18),
+        ("18D bivector × bivector", &bivectors, &bivectors, 1 << 16),
+        ("18D trivector × vector", &trivectors, &vectors, 1 << 16),
+        // 665,856 multiply-adds and 21,778 outputs per element: 8,192 elements fill 713 MB.
+        ("18D trivector × trivector", &trivectors, &trivectors, 8_192),
+    ];
+    let mut random = Random(18);
+    for (w, lhs, rhs, large) in workloads {
+        let sizes = if large == 8_192 {
+            &[8_192][..]
+        } else {
+            &[large, 8_192][..]
+        };
+        for &n in sizes {
+            eprintln!("{w}, n = {n}");
+            let batch = |blades: &BladeTree<18>, random: &mut Random| {
+                let planes = (0..blades.count_ones() as usize * n)
+                    .map(|_| random.next())
+                    .collect();
+                Batch::from_planes(metric, blades.clone(), n, planes).unwrap()
+            };
+            let (a, b) = (batch(lhs, &mut random), batch(rhs, &mut random));
+            let cpu = a.geometric_product(&b);
+            for (name, gpu) in gpus {
+                rows.push(time_gpu(
+                    w,
+                    &format!("Seagrass GPU, {name}"),
+                    gpu,
+                    &a,
+                    &b,
+                    &cpu,
+                    |g, a, b, o| g.product_into(Product::Geometric, a, b, o),
+                ));
+            }
+            seagrass_cpu_rows(
+                w,
+                n,
+                &cpu,
+                |backend, out| backend.product_into(Product::Geometric, &a, &b, out),
+                rows,
+            );
+        }
+    }
+
+    // One rotor on every vector: by value, keeping grade 1, the sandwich is an 18 × 18 matrix,
+    // and an element moves 144 bytes, 18 coefficients in and 18 out.
+    let w = "18D rotor on vectors by value, grade 1";
+    let kept = Grades::only(1);
+    let rotor = Multivector::from_blades(
+        metric,
+        bivectors
+            .iter()
+            .map(|blade| (blade, random.next() * 0.05))
+            .chain([(BladeIndex::SCALAR, 1.0)]),
+    )
+    .unwrap();
+    for n in [1 << 20, 8_192] {
+        eprintln!("{w}, n = {n}");
+        let planes = (0..18 * n).map(|_| random.next()).collect();
+        let x = Batch::from_planes(metric, vectors.clone(), n, planes).unwrap();
+        let cpu = CpuBackend::default().sandwich_by_value_kept(&rotor, &x, kept);
+        for (name, gpu) in gpus {
+            rows.push(time_gpu(
+                w,
+                &format!("Seagrass GPU, {name}"),
+                gpu,
+                &x,
+                &x,
+                &cpu,
+                |g, _, x, o| *o = g.sandwich_by_value_kept(&rotor, x, kept),
+            ));
+        }
+        seagrass_cpu_rows(
+            w,
+            n,
+            &cpu,
+            |backend, out| *out = backend.sandwich_by_value_kept(&rotor, &x, kept),
+            rows,
+        );
+    }
 }
 
 /// How one series looks in the chart: its row name, legend label, palette slot, whether it runs
@@ -1264,6 +1380,7 @@ fn main() {
     }
     let quick = std::env::args().any(|a| a == "--quick");
     let cpu_only = std::env::args().any(|a| a == "--cpu");
+    let only_18d = std::env::args().any(|a| a == "--18d");
     let sizes: Vec<usize> = SIZES
         .iter()
         .copied()
@@ -1284,13 +1401,23 @@ fn main() {
         })
         .expect("a GPU")
     };
-    let (specialised, interpreted, hand_written);
+    let (specialised, interpreted, tree, hand_written);
     let gpus: Vec<(&str, &GpuBackend)> = if cpu_only {
         hand_written = None;
+        tree = None;
         println!("# CPU benchmark\n\n{cpu}. Release build, f32.\n");
         Vec::new()
     } else {
         (specialised, interpreted) = (gpu(ShaderMode::Specialized), gpu(ShaderMode::Interpreted));
+        // Every 7D to 18D plan on the tree kernel, however small.
+        tree = Some(
+            GpuBackend::with_options(GpuOptions {
+                min_batch: 0,
+                max_specialized_entries: 0,
+                ..GpuOptions::default()
+            })
+            .expect("a GPU"),
+        );
         hand_written = HandWritten::new();
         let info = specialised.adapter_info();
         println!("# GPU benchmark\n");
@@ -1301,10 +1428,34 @@ fn main() {
         vec![("specialised", &specialised), ("interpreted", &interpreted)]
     };
     let mut rows = Vec::new();
-    for &n in &sizes {
+    for &n in sizes.iter().filter(|_| !only_18d) {
         eprintln!("n = {n}");
         pga_workloads(n, &gpus, hand_written.as_ref(), &mut rows);
         other_algebras(n, &gpus, &mut rows);
+    }
+    let mut eighteen = Vec::new();
+    if !quick {
+        let mut with_tree = gpus.clone();
+        if let Some(tree) = &tree {
+            with_tree.push(("tree kernel", tree));
+        }
+        eighteen_dimensions(&with_tree, &mut eighteen);
+        println!("## 18D products in (17, 1, 0): million elements per second, data in place\n");
+        println!("| workload | elements | implementation | M elements/s | on the GPU's clock |");
+        println!("|---|---:|---|---:|---:|");
+        for r in &eighteen {
+            let device = r
+                .gpu_timestamp
+                .map_or_else(String::new, |ns| format!("{:.1}", 1e3 / ns));
+            println!(
+                "| {} | {} | {} | {:.1} | {device} |",
+                r.workload,
+                r.n,
+                r.implementation,
+                1e3 / r.resident
+            );
+        }
+        println!();
     }
 
     // Tables: million elements per second with data in place, one column per batch size.
@@ -1368,6 +1519,7 @@ fn main() {
         }
     }
 
+    rows.extend(eighteen);
     let mut csv = String::from(
         "workload,implementation,n,resident_ns_per_element,end_to_end_ns_per_element,gpu_timestamp_ns_per_element,max_difference\n",
     );

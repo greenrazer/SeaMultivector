@@ -17,7 +17,7 @@ macro_rules! blades {
 
 /// Expected `blades!` output for a multivector that stores every blade of its algebra
 /// (a basis blade set with all bits set): blade `i` holds `coefficients[i]`.
-fn dense(coefficients: &[f32]) -> Vec<(u8, f32)> {
+fn dense(coefficients: &[f32]) -> Vec<(u32, f32)> {
     (0..).zip(coefficients.iter().copied()).collect()
 }
 
@@ -91,8 +91,13 @@ mod basis_blade {
             ("ea", ParseError::InvalidBasisVector),
             ("e0", ParseError::InvalidBasisVectorZero),
             ("e21", ParseError::InvalidBasisVectorOrdering),
-            ("e8", ParseError::InvalidBasisVectorOutOfRange),
+            // Vectors up to 18 are blades of some algebra, just not of this 6D one.
+            ("e7", ParseError::InvalidBasisBladeForAlgebra),
+            ("e8", ParseError::InvalidBasisBladeForAlgebra),
+            ("e1_18", ParseError::InvalidBasisBladeForAlgebra),
+            ("e_19", ParseError::InvalidBasisVectorOutOfRange),
             ("e11", ParseError::DuplicateBasisVector),
+            ("e1_1", ParseError::DuplicateBasisVector),
         ];
         for (input, expected) in cases {
             assert_eq!(

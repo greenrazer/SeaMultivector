@@ -15,18 +15,10 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// assert_eq!(a.norm(), 5.0);
     /// ```
     pub fn norm(&self) -> T {
-        let constants = self.constants();
-        let signs =
-            M::Bits::product_signs(BladeIndex::SCALAR, constants.negative) ^ M::Bits::REVERSE_SIGNS;
-        let squares_to_nonzero = M::Bits::sub_blades(constants.non_null);
-
-        let mut out = T::zero();
-        for (x, &c) in self.iter() {
-            if squares_to_nonzero.has(x) {
-                out += if signs.has(x) { -(c * c) } else { c * c };
-            }
-        }
-        out.abs().sqrt()
+        self.blades
+            .norm_squared(&self.coefficients, self.signature())
+            .abs()
+            .sqrt()
     }
 
     /// The value divided by its [`norm`](Self::norm).

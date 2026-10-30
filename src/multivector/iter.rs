@@ -3,13 +3,11 @@ use super::*;
 use std::iter::Zip;
 use std::slice;
 
-use crate::blade::SetBlades;
-
 /// Iterator over the stored blades of a multivector and their coefficients.
-pub type Iter<'a, T, B> = Zip<SetBlades<B>, slice::Iter<'a, T>>;
+pub type Iter<'a, T, B> = Zip<<B as BladeSet>::Blades<'a>, slice::Iter<'a, T>>;
 
 /// Iterator over the stored blades of a multivector and their coefficients, mutably.
-pub type IterMut<'a, T, B> = Zip<SetBlades<B>, slice::IterMut<'a, T>>;
+pub type IterMut<'a, T, B> = Zip<<B as BladeSet>::Blades<'a>, slice::IterMut<'a, T>>;
 
 impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// The stored blades and their coefficients, in blade-index order.
@@ -36,20 +34,26 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     ///
     /// # Panics
     ///
-    /// Panics if `k` is above 6.
+    /// Panics if `k` is above the algebra's dimension.
     pub fn grade_iter(&self, k: u32) -> impl Iterator<Item = (BladeIndex, &T)> {
-        let mask = M::Bits::GRADE[k as usize];
-        self.iter().filter(move |(index, _)| mask.has(*index))
+        assert!(
+            k <= u32::from(M::Bits::DIM),
+            "grade {k} is above the algebra's dimension"
+        );
+        self.iter().filter(move |(index, _)| index.grade() == k)
     }
 
     /// The stored blades of grade `k` and their coefficients, mutably.
     ///
     /// # Panics
     ///
-    /// Panics if `k` is above 6.
+    /// Panics if `k` is above the algebra's dimension.
     pub fn grade_iter_mut(&mut self, k: u32) -> impl Iterator<Item = (BladeIndex, &mut T)> {
-        let mask = M::Bits::GRADE[k as usize];
-        self.iter_mut().filter(move |(index, _)| mask.has(*index))
+        assert!(
+            k <= u32::from(M::Bits::DIM),
+            "grade {k} is above the algebra's dimension"
+        );
+        self.iter_mut().filter(move |(index, _)| index.grade() == k)
     }
 }
 

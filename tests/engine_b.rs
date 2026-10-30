@@ -40,11 +40,11 @@ where
 macro_rules! assert_approx_eq {
     ($actual:expr, $expected:expr, $tol:expr) => {{
         let (actual, expected, tol) = (&$actual, &$expected, $tol);
-        let actual_blades: Vec<(u8, f32)> =
+        let actual_blades: Vec<(u32, f32)> =
             actual.iter().map(|(index, c)| (index.bits(), *c)).collect();
-        let expected_blades: Vec<(u8, f32)> =
+        let expected_blades: Vec<(u32, f32)> =
             expected.iter().map(|(index, c)| (index.bits(), *c)).collect();
-        let indices = |blades: &[(u8, f32)]| blades.iter().map(|b| b.0).collect::<Vec<_>>();
+        let indices = |blades: &[(u32, f32)]| blades.iter().map(|b| b.0).collect::<Vec<_>>();
         assert_eq!(
             indices(&actual_blades),
             indices(&expected_blades),

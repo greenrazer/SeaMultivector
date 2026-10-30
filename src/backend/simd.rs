@@ -7,10 +7,11 @@ use fearless_simd::{Level, Simd, SimdBase, SimdFloat, SimdFloatElement, dispatch
 
 use super::Backend;
 use crate::batch::{Batch, Inputs, Product};
-use crate::blade::BladeSet;
+use crate::blade::{BladeSet, Grades};
 use crate::coefficient::Coefficient;
 use crate::metric::Metric;
-use crate::plan::{BySign, Entry, ProductPlan, SandwichPlan};
+use crate::multivector::Multivector;
+use crate::plan::{BySign, PlanEntry, PlanTerm, ProductPlan, SandwichPlan, Slot};
 
 /// Runs batch products with explicit SIMD instructions, on the widest instruction set the CPU
 /// supports: AVX-512 or AVX2 with FMA, falling back to SSE4.2 or SSE2, on x86; NEON on ARM; and
@@ -97,16 +98,58 @@ impl<T: Coefficient> Backend<T> for SimdBackend {
         buffer.clone()
     }
 
-    fn product<M: Metric>(&self, op: Product, lhs: &Batch<T, M>, rhs: &Batch<T, M>) -> Batch<T, M> {
-        let mut out = Batch::zeros(lhs.metric(), M::Bits::EMPTY, 0);
-        self.product_into(op, lhs, rhs, &mut out);
+    fn product_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Batch<T, M>,
+        rhs: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        let mut out = Batch::zeros(lhs.metric(), M::Bits::default(), 0);
+        self.kept_product_into(op, grades, lhs, rhs, &mut out);
         out
     }
 
-    fn sandwich<M: Metric>(&self, versors: &Batch<T, M>, operands: &Batch<T, M>) -> Batch<T, M> {
-        let mut out = Batch::zeros(versors.metric(), M::Bits::EMPTY, 0);
-        self.sandwich_into(versors, operands, &mut out);
+    fn sandwich_kept<M: Metric>(
+        &self,
+        versors: &Batch<T, M>,
+        operands: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        let mut out = Batch::zeros(versors.metric(), M::Bits::default(), 0);
+        self.kept_sandwich_into(grades, versors, operands, &mut out);
         out
+    }
+
+    // A product by value is a matrix times a batch, whose portable loops the compiler
+    // vectorizes: one coefficient per row entry rather than a plane.
+    fn product_by_value_kept<M: Metric>(
+        &self,
+        op: Product,
+        value: &Multivector<T, M>,
+        rhs: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::product_by_value(op, grades, value, rhs, self.parallel)
+    }
+
+    fn product_by_value_rhs_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Batch<T, M>,
+        value: &Multivector<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::product_by_value_rhs(op, grades, lhs, value, self.parallel)
+    }
+
+    fn sandwich_by_value_kept<M: Metric>(
+        &self,
+        versor: &Multivector<T, M>,
+        operands: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::sandwich_by_value(grades, versor, operands, self.parallel)
     }
 
     fn product_into<M: Metric>(
@@ -116,13 +159,7 @@ impl<T: Coefficient> Backend<T> for SimdBackend {
         rhs: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
-        if let (Some(lhs), Some(rhs), Some(out)) = (cast(lhs), cast(rhs), cast_mut(out)) {
-            self.simd_product_into::<f32, M>(op, lhs, rhs, out);
-        } else if let (Some(lhs), Some(rhs), Some(out)) = (cast(lhs), cast(rhs), cast_mut(out)) {
-            self.simd_product_into::<f64, M>(op, lhs, rhs, out);
-        } else {
-            lhs.product_into(op, rhs, out, self.parallel);
-        }
+        self.kept_product_into(op, Grades::ALL, lhs, rhs, out);
     }
 
     fn sandwich_into<M: Metric>(
@@ -131,43 +168,84 @@ impl<T: Coefficient> Backend<T> for SimdBackend {
         operands: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
-        if let (Some(m), Some(x), Some(out)) = (cast(versors), cast(operands), cast_mut(out)) {
-            self.simd_sandwich_into::<f32, M>(m, x, out);
-        } else if let (Some(m), Some(x), Some(out)) = (cast(versors), cast(operands), cast_mut(out))
-        {
-            self.simd_sandwich_into::<f64, M>(m, x, out);
-        } else {
-            versors.sandwich_into(operands, out, self.parallel);
-        }
+        self.kept_sandwich_into(Grades::ALL, versors, operands, out);
     }
 
     fn finish(&self) {}
 }
 
 impl SimdBackend {
+    /// The product keeping the grades `kept`, written into `out`: with SIMD kernels for `f32` and
+    /// `f64`, with the portable loops otherwise.
+    fn kept_product_into<T: Coefficient, M: Metric>(
+        &self,
+        op: Product,
+        kept: Grades,
+        lhs: &Batch<T, M>,
+        rhs: &Batch<T, M>,
+        out: &mut Batch<T, M>,
+    ) {
+        if let (Some(lhs), Some(rhs), Some(out)) = (cast(lhs), cast(rhs), cast_mut(out)) {
+            self.simd_product_into::<f32, M>(op, kept, lhs, rhs, out);
+        } else if let (Some(lhs), Some(rhs), Some(out)) = (cast(lhs), cast(rhs), cast_mut(out)) {
+            self.simd_product_into::<f64, M>(op, kept, lhs, rhs, out);
+        } else {
+            lhs.product_into(op, kept, rhs, out, self.parallel);
+        }
+    }
+
+    /// The sandwich keeping the grades `kept`, written into `out`.
+    fn kept_sandwich_into<T: Coefficient, M: Metric>(
+        &self,
+        kept: Grades,
+        versors: &Batch<T, M>,
+        operands: &Batch<T, M>,
+        out: &mut Batch<T, M>,
+    ) {
+        if let (Some(m), Some(x), Some(out)) = (cast(versors), cast(operands), cast_mut(out)) {
+            self.simd_sandwich_into::<f32, M>(kept, m, x, out);
+        } else if let (Some(m), Some(x), Some(out)) = (cast(versors), cast(operands), cast_mut(out))
+        {
+            self.simd_sandwich_into::<f64, M>(kept, m, x, out);
+        } else {
+            versors.sandwich_into(kept, operands, out, self.parallel);
+        }
+    }
+
     fn simd_product_into<T: Lanes, M: Metric>(
         &self,
         op: Product,
+        kept: Grades,
         lhs: &Batch<T, M>,
         rhs: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
         let level = self.level;
-        lhs.product_into_with(op, rhs, out, self.parallel, |plan, inputs, range, out, offset| {
-            dispatch!(level, simd => product_block::<_, T>(simd, plan, inputs, range, out, offset));
+        lhs.product_into_with(op, kept, rhs, out, self.parallel, |plan, inputs, range, out, offset| {
+            dispatch!(level, simd => product_block::<_, T, M::Bits>(simd, plan, inputs, range, out, offset));
         });
     }
 
     fn simd_sandwich_into<T: Lanes, M: Metric>(
         &self,
+        kept: Grades,
         versors: &Batch<T, M>,
         operands: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
         let level = self.level;
-        versors.sandwich_into_with(operands, out, self.parallel, |plan, inputs, range, out, offset| {
-            dispatch!(level, simd => sandwich_block::<_, T>(simd, plan, inputs, range, out, offset));
-        });
+        versors.sandwich_into_with(
+            kept,
+            operands,
+            out,
+            self.parallel,
+            |plan, inputs, range, out, offset| {
+                dispatch!(level, simd => sandwich_block::<_, T, M::Bits>(simd, plan, inputs, range, out, offset));
+            },
+            |plan, inputs, range, out, offset| {
+                dispatch!(level, simd => product_block::<_, T, M::Bits>(simd, plan, inputs, range, out, offset));
+            },
+        );
     }
 }
 
@@ -212,9 +290,9 @@ const SANDWICH_GROUP: usize = 4;
 /// before the next, a group of vectors at a time, so the block's inputs stay in the cache and each
 /// output plane is written in one run.
 #[inline(always)]
-fn product_block<S: Simd, T: Lanes>(
+fn product_block<S: Simd, T: Lanes, B: BladeSet>(
     simd: S,
-    plan: &ProductPlan,
+    plan: &ProductPlan<B>,
     inputs: Inputs<'_, T>,
     range: Range<usize>,
     out: &mut [&mut [T]],
@@ -224,20 +302,20 @@ fn product_block<S: Simd, T: Lanes>(
     let width = PRODUCT_GROUP * T::Vector::<S>::LEN;
     let whole = range.len() / width * width;
     let groups = range.start..range.start + whole;
-    product_groups::<S, T>(simd, plan, inputs, groups, out, offset);
+    product_groups::<S, T, _>(simd, plan, inputs, groups, out, offset);
     if whole < range.len() {
         let mut tail = Tail::new(inputs, range.start + whole..range.end, out.len(), width);
         let (inputs, mut group) = tail.split();
-        product_groups::<S, T>(simd, plan, inputs, 0..width, &mut group, 0);
+        product_groups::<S, T, _>(simd, plan, inputs, 0..width, &mut group, 0);
         tail.copy_to(out, offset + whole);
     }
 }
 
 /// One block of an elementwise sandwich, output by output as for products.
 #[inline(always)]
-fn sandwich_block<S: Simd, T: Lanes>(
+fn sandwich_block<S: Simd, T: Lanes, B: BladeSet>(
     simd: S,
-    plan: &SandwichPlan,
+    plan: &SandwichPlan<B>,
     inputs: Inputs<'_, T>,
     range: Range<usize>,
     out: &mut [&mut [T]],
@@ -246,11 +324,11 @@ fn sandwich_block<S: Simd, T: Lanes>(
     let width = SANDWICH_GROUP * T::Vector::<S>::LEN;
     let whole = range.len() / width * width;
     let groups = range.start..range.start + whole;
-    sandwich_groups::<S, T>(simd, plan, inputs, groups, out, offset);
+    sandwich_groups::<S, T, B>(simd, plan, inputs, groups, out, offset);
     if whole < range.len() {
         let mut tail = Tail::new(inputs, range.start + whole..range.end, out.len(), width);
         let (inputs, mut group) = tail.split();
-        sandwich_groups::<S, T>(simd, plan, inputs, 0..width, &mut group, 0);
+        sandwich_groups::<S, T, B>(simd, plan, inputs, 0..width, &mut group, 0);
         tail.copy_to(out, offset + whole);
     }
 }
@@ -306,9 +384,9 @@ impl<T: Coefficient> Tail<T> {
 /// planes, written from `at` in the output planes. Each output sums its negative entries,
 /// negates the sum, and adds its positive entries, so no entry branches on its sign.
 #[inline(always)]
-fn product_groups<S: Simd, T: Lanes>(
+fn product_groups<S: Simd, T: Lanes, E: PlanEntry>(
     simd: S,
-    plan: &BySign,
+    plan: &BySign<E>,
     inputs: Inputs<'_, T>,
     elements: Range<usize>,
     out: &mut [&mut [T]],
@@ -338,17 +416,17 @@ fn product_groups<S: Simd, T: Lanes>(
 
 /// Adds `lhs[entry.lhs] * rhs[entry.rhs]` for every entry to every vector of the group.
 #[inline(always)]
-fn add_products<S: Simd, T: Lanes>(
+fn add_products<S: Simd, T: Lanes, E: PlanEntry>(
     simd: S,
     sums: &mut [T::Vector<S>; PRODUCT_GROUP],
-    entries: &[Entry],
+    entries: &[E],
     (lhs, rhs, len): Inputs<'_, T>,
     start: usize,
 ) {
     let width = PRODUCT_GROUP * T::Vector::<S>::LEN;
     for entry in entries {
-        let a = &lhs[usize::from(entry.lhs) * len + start..][..width];
-        let b = &rhs[usize::from(entry.rhs) * len + start..][..width];
+        let a = &lhs[entry.lhs().index() * len + start..][..width];
+        let b = &rhs[entry.rhs().index() * len + start..][..width];
         for (g, sum) in sums.iter_mut().enumerate() {
             let (a, b) = (load::<S, T>(simd, a, g), load::<S, T>(simd, b, g));
             *sum = a.mul_add(b, *sum);
@@ -359,9 +437,9 @@ fn add_products<S: Simd, T: Lanes>(
 /// The groups of an elementwise sandwich whose elements are `elements` in the input planes,
 /// written from `at` in the output planes.
 #[inline(always)]
-fn sandwich_groups<S: Simd, T: Lanes>(
+fn sandwich_groups<S: Simd, T: Lanes, B: BladeSet>(
     simd: S,
-    plan: &SandwichPlan,
+    plan: &SandwichPlan<B>,
     (m, x, len): Inputs<'_, T>,
     elements: Range<usize>,
     out: &mut [&mut [T]],
@@ -380,12 +458,12 @@ fn sandwich_groups<S: Simd, T: Lanes>(
             let (mut plus, mut minus) = ([zero; SANDWICH_GROUP], [zero; SANDWICH_GROUP]);
             for term in terms {
                 let factors = (
-                    &m[usize::from(term.first) * len + start..][..width],
-                    &x[usize::from(term.operand) * len + start..][..width],
-                    &m[usize::from(term.second) * len + start..][..width],
+                    &m[term.first().index() * len + start..][..width],
+                    &x[term.operand().index() * len + start..][..width],
+                    &m[term.second().index() * len + start..][..width],
                 );
                 // A merged term sums at most two triples: the coefficient is -2, -1, 1 or 2.
-                match term.coefficient {
+                match term.coefficient() {
                     1 => add_triple::<S, T, false>(simd, &mut plus, factors),
                     2 => add_triple::<S, T, true>(simd, &mut plus, factors),
                     -1 => add_triple::<S, T, false>(simd, &mut minus, factors),
@@ -424,6 +502,7 @@ fn load<S: Simd, T: Lanes>(simd: S, group: &[T], g: usize) -> T::Vector<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blade::{BladeIndex, BladeTree};
     use crate::metric::Dynamic;
 
     /// Every instruction set this CPU supports, from the baseline up.
@@ -450,6 +529,22 @@ mod tests {
             self.0 ^= self.0 >> 7;
             self.0 ^= self.0 << 17;
             self.0
+        }
+
+        /// A random set of blades: those of a random word for a 3D to 6D algebra, or up to 24
+        /// random blades of a larger one.
+        fn blades<B: BladeSet>(&mut self) -> B {
+            let word = self.next();
+            if B::DIM <= 6 {
+                let set = (0..B::BLADES).filter(|&k| word >> k & 1 == 1);
+                return B::from_sorted(set.map(BladeIndex::new));
+            }
+            let mut indices: Vec<u32> = (0..=word % 24)
+                .map(|_| self.next() as u32 & (B::BLADES - 1))
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            B::from_sorted(indices.into_iter().map(BladeIndex::new))
         }
 
         fn batch<T: Coefficient, M: Metric>(
@@ -513,15 +608,22 @@ mod tests {
     fn random_structures<T: Coefficient, B: BladeSet>(backend: SimdBackend, seed: u64) {
         let mut values = Values(seed);
         let dim = B::DIM;
-        for p in (0..=dim).step_by(2) {
+        // Trees add the wider slots of their plans, which a few signatures and lengths exercise;
+        // the group and chunk boundaries are the same in every dimension.
+        let (step, lens): (usize, &[usize]) = if dim <= 6 {
+            (2, &[5, 2 * 256 + 17, 4_099])
+        } else {
+            (usize::from(dim / 3), &[5, 2 * 256 + 17])
+        };
+        for p in (0..=dim).step_by(step) {
             let metric =
                 Dynamic::<B>::new(p, dim - p - u8::from(p < dim), u8::from(p < dim)).unwrap();
             // A batch shorter than one group, one that ends partway through a group, and one
             // longer than a rayon chunk.
-            for len in [5, 2 * 256 + 17, 4_099] {
-                let (lhs, rhs) = (B::from_u64(values.next()), B::from_u64(values.next()));
-                let a: Batch<T, _> = values.batch(metric, lhs, len);
-                let b: Batch<T, _> = values.batch(metric, rhs, len);
+            for &len in lens {
+                let (lhs, rhs): (B, B) = (values.blades(), values.blades());
+                let a: Batch<T, _> = values.batch(metric, lhs.clone(), len);
+                let b: Batch<T, _> = values.batch(metric, rhs.clone(), len);
                 let what = |op: &str| {
                     format!(
                         "{} {op} in {metric} {lhs:?} x {rhs:?}, {len} elements",
@@ -550,6 +652,10 @@ mod tests {
                 random_structures::<f64, u16>(backend, 3);
                 random_structures::<f32, u32>(backend, 4);
                 random_structures::<f64, u64>(backend, 5);
+                random_structures::<f32, BladeTree<10>>(backend, 6);
+                random_structures::<f64, BladeTree<10>>(backend, 7);
+                random_structures::<f32, BladeTree<18>>(backend, 8);
+                random_structures::<f64, BladeTree<18>>(backend, 9);
             }
         }
     }
@@ -563,6 +669,6 @@ mod tests {
         // No stored blades: every product has an empty structure, at every length.
         let none = Batch::<f64, _>::zeros(metric, 0, 37);
         let product = backend.product(Product::Geometric, &none, &none);
-        assert_eq!((product.len(), product.blades()), (37, 0));
+        assert_eq!((product.len(), *product.blades()), (37, 0));
     }
 }

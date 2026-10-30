@@ -7,7 +7,7 @@
 #[cfg(feature = "nalgebra")]
 use nalgebra::{Vector3, Vector4};
 
-use crate::blade::{BladeIndex, BladeSet};
+use crate::blade::{BladeIndex, WordSet};
 use crate::coefficient::{Coefficient, constant};
 use crate::metric::Pga3;
 use crate::multivector::Multivector;
@@ -44,7 +44,7 @@ fn pga<K: Kind, T: Coefficient>(blades: u16, coefficients: &[T]) -> Typed<T, Pga
 impl<T: Coefficient> Multivector<T, Pga3> {
     /// The scalar `s`, as a motor.
     pub fn new_scalar(s: T) -> Motor<T, Pga3> {
-        pga(<u16 as BladeSet>::SCALAR, &[s])
+        pga(<u16 as WordSet>::SCALAR, &[s])
     }
 
     /// The point (x, y, z).
@@ -63,7 +63,7 @@ impl<T: Coefficient> Multivector<T, Pga3> {
 
     /// The point (x/w, y/w, z/w); w = 0 gives a direction (a point at infinity).
     pub fn new_homogeneous_point(x: T, y: T, z: T, w: T) -> Flector<T, Pga3> {
-        pga(<u16 as BladeSet>::GRADE[3], &[w, -z, y, -x])
+        pga(<u16 as WordSet>::GRADE[3], &[w, -z, y, -x])
     }
 
     /// The plane `x X + y Y + z Z + w = 0`.
@@ -80,7 +80,7 @@ impl<T: Coefficient> Multivector<T, Pga3> {
     /// assert_eq!((&x ^ &y ^ &z).point_to_euclidean(), Vector3::new(1.0, 2.0, 3.0));
     /// ```
     pub fn new_plane(x: T, y: T, z: T, w: T) -> Flector<T, Pga3> {
-        pga(<u16 as BladeSet>::GRADE[1], &[x, y, z, w])
+        pga(<u16 as WordSet>::GRADE[1], &[x, y, z, w])
     }
 
     /// The line through the origin along (x, y, z), oriented so that a motor built from it
@@ -136,7 +136,7 @@ impl<T: Coefficient> Multivector<T, Pga3> {
         for (index, c) in self.iter() {
             dense[index.bits() as usize] = *c;
         }
-        (self.blades(), dense)
+        (*self.blades(), dense)
     }
 }
 

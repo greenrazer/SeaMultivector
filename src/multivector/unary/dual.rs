@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::metric::pseudoscalar_inverse_negative;
+use crate::blade::sealed::Complement;
 
 /// Duals and complements are a bit reversal plus a sign mask.
 ///
@@ -39,28 +39,28 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn right_complemented(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.negate_blades(M::Bits::RIGHT_COMPLEMENT_SIGNS);
+        out.negate_complement(Complement::Right);
         out
     }
 
     /// Replaces the value with its [`right_complemented`](Self::right_complemented) form.
     pub fn right_complement(&mut self) {
         self.poincare_dualize();
-        self.negate_blades(M::Bits::RIGHT_COMPLEMENT_SIGNS);
+        self.negate_complement(Complement::Right);
     }
 
     /// The left complement l of each blade x, defined by `x ^ l = I`.
     #[must_use]
     pub fn left_complemented(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.negate_blades(M::Bits::LEFT_COMPLEMENT_SIGNS);
+        out.negate_complement(Complement::Left);
         out
     }
 
     /// Replaces the value with its [`left_complemented`](Self::left_complemented) form.
     pub fn left_complement(&mut self) {
         self.poincare_dualize();
-        self.negate_blades(M::Bits::LEFT_COMPLEMENT_SIGNS);
+        self.negate_complement(Complement::Left);
     }
 
     /// The dual. Without null vectors it is `self * I⁻¹`; with null vectors, where I has no
@@ -94,20 +94,112 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     }
 
     fn apply_dual_signs(&mut self, inverse: bool) {
-        if self.metric.zero() > 0 {
-            let signs = if inverse {
-                M::Bits::LEFT_COMPLEMENT_SIGNS
-            } else {
-                M::Bits::RIGHT_COMPLEMENT_SIGNS
-            };
-            self.negate_blades(signs);
-            return;
+        let complement = match (self.metric.zero() > 0, inverse) {
+            (true, false) => Complement::Right,
+            (true, true) => Complement::Left,
+            (false, _) => Complement::Dual { inverse },
+        };
+        self.negate_complement(complement);
+    }
+
+    /// Negates the coefficients that `complement` negates after the bit reversal.
+    fn negate_complement(&mut self, complement: Complement) {
+        let signature = self.signature();
+        self.blades
+            .negate_complement(&mut self.coefficients, complement, signature);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blade::BladeTree;
+    use crate::metric::Dynamic;
+    use crate::traits::{GeometricProduct, OuterProduct};
+
+    /// A small deterministic generator, so failures reproduce.
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
         }
-        let signs = M::Bits::dual_signs(
-            inverse,
-            pseudoscalar_inverse_negative(&self.metric),
-            self.constants().negative,
-        );
-        self.negate_blades(signs);
+    }
+
+    /// The complements and duals of random blades of random signatures agree with their
+    /// definitions through the products, which step 4 tests against the plain reference. The
+    /// pseudoscalar differs between dimensions, so a 6D value embedded higher up is no check here.
+    fn check<const N: u8>(cases: usize)
+    where
+        BladeTree<N>: BladeSet,
+    {
+        let mut rng = XorShift(0xC2B2_AE3D_27D4_EB4F ^ u64::from(N));
+        let all = (1_u32 << N) - 1;
+        for case in 0..cases {
+            let p = (rng.next() % (u64::from(N) + 1)) as u8;
+            let q = (rng.next() % (u64::from(N - p) + 1)) as u8;
+            let r = N - p - q;
+            let metric = Dynamic::<BladeTree<N>>::new(p, q, r).unwrap();
+            let pseudoscalar = Multivector::<f64, _>::basis(metric, BladeIndex::new(all));
+            let what = format!("({p},{q},{r}) case {case}");
+            for _ in 0..8 {
+                let x =
+                    Multivector::<f64, _>::basis(metric, BladeIndex::new(rng.next() as u32 & all));
+                assert_eq!(
+                    x.right_complemented().outer_product(&x),
+                    pseudoscalar,
+                    "{what}: right"
+                );
+                assert_eq!(
+                    x.outer_product(&x.left_complemented()),
+                    pseudoscalar,
+                    "{what}: left"
+                );
+                if r == 0 {
+                    // I⁻¹ is ±I, as I I = ±1.
+                    let square = pseudoscalar.geometric_product(&pseudoscalar).scalar();
+                    let inverse = &pseudoscalar * square;
+                    assert_eq!(x.dual(), x.geometric_product(&inverse), "{what}: dual");
+                    assert_eq!(
+                        x.undual(),
+                        x.geometric_product(&pseudoscalar),
+                        "{what}: undual"
+                    );
+                } else {
+                    assert_eq!(x.dual(), x.right_complemented(), "{what}: dual");
+                }
+            }
+            // The undual of the dual is the value, for sums of blades too.
+            let blades: Vec<_> = (0..20)
+                .map(|k| (BladeIndex::new(rng.next() as u32 & all), f64::from(k) - 7.5))
+                .collect();
+            let x = Multivector::from_blades(metric, blades).unwrap();
+            assert_eq!(x.dual().undual(), x, "{what}: undual of dual");
+            assert_eq!(
+                x.poincare_dual().poincare_dual(),
+                x,
+                "{what}: reversal twice"
+            );
+        }
+    }
+
+    #[test]
+    fn complements_and_duals_match_their_definitions_in_7d_to_12d() {
+        check::<7>(30);
+        check::<9>(30);
+        check::<10>(30);
+        check::<12>(30);
+    }
+
+    #[test]
+    fn complements_and_duals_match_their_definitions_in_13d_to_18d() {
+        check::<13>(30);
+        check::<15>(30);
+        check::<16>(30);
+        check::<17>(30);
+        check::<18>(30);
     }
 }

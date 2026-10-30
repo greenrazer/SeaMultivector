@@ -43,7 +43,7 @@ macro_rules! blades {
 }
 
 /// Expected `blades!` output, written as blade strings such as `"3e12"`.
-fn expected_blades(blades: &[&str]) -> Vec<(u8, f32)> {
+fn expected_blades(blades: &[&str]) -> Vec<(u32, f32)> {
     blades
         .iter()
         .map(|s| {
@@ -55,9 +55,9 @@ fn expected_blades(blades: &[&str]) -> Vec<(u8, f32)> {
 
 /// Asserts both blade lists store the same blades, in the same order, and that every pair of
 /// coefficients differs by strictly less than `tol`.
-fn assert_blades_near(actual: &[(u8, f32)], expected: &[(u8, f32)], tol: f32) {
-    let actual_indices: Vec<u8> = actual.iter().map(|&(index, _)| index).collect();
-    let expected_indices: Vec<u8> = expected.iter().map(|&(index, _)| index).collect();
+fn assert_blades_near(actual: &[(u32, f32)], expected: &[(u32, f32)], tol: f32) {
+    let actual_indices: Vec<u32> = actual.iter().map(|&(index, _)| index).collect();
+    let expected_indices: Vec<u32> = expected.iter().map(|&(index, _)| index).collect();
     assert_eq!(
         actual_indices, expected_indices,
         "blade sets differ\n  left: {actual:?}\n right: {expected:?}"

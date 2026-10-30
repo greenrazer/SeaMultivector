@@ -247,7 +247,7 @@ fn value<M: Metric>(metric: M, coefficients: &[f64]) -> Multivector<f64, M> {
         .iter()
         .enumerate()
         .filter(|(_, c)| **c != 0.0)
-        .map(|(blade, c)| (BladeIndex::new(blade as u8), *c));
+        .map(|(blade, c)| (BladeIndex::new(blade as u32), *c));
     Multivector::from_blades(metric, blades).unwrap()
 }
 

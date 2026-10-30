@@ -3,8 +3,10 @@
 //! Each file in `tests/` is its own crate and uses a different subset of these helpers.
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 
+use proptest::prelude::*;
 use seagrass_math::prelude::*;
 
 /// Tolerance for computed `f64` results.
@@ -74,6 +76,66 @@ pub(crate) fn assert_close_in<A: Dense + Debug, E: Dense + Debug>(
             tol * scale,
         );
     }
+}
+
+/// The coefficient of every stored blade, keyed by blade index: the form of [`Dense`] for any
+/// dimension, as an 18D value's 2^18 coefficients would not fit an array.
+pub(crate) trait Sparse {
+    fn sparse(&self) -> BTreeMap<u32, f64>;
+}
+
+impl<T: Coefficient + Into<f64>, M: Metric> Sparse for Multivector<T, M> {
+    fn sparse(&self) -> BTreeMap<u32, f64> {
+        self.iter()
+            .map(|(index, c)| (index.bits(), (*c).into()))
+            .collect()
+    }
+}
+
+/// [`assert_close_in`] for values of any dimension: compares the blades either value stores,
+/// treating the others as zero, with the same tolerance.
+#[track_caller]
+pub(crate) fn assert_sparse_close_in<A: Sparse + Debug, E: Sparse + Debug>(
+    actual: &A,
+    expected: &E,
+    tol: f64,
+    context: &str,
+) {
+    let (a, e) = (actual.sparse(), expected.sparse());
+    let scale = e.values().fold(1.0_f64, |m, c| m.max(c.abs()));
+    for &blade in a.keys().chain(e.keys()) {
+        let (x, y) = (
+            a.get(&blade).copied().unwrap_or(0.0),
+            e.get(&blade).copied().unwrap_or(0.0),
+        );
+        let diff = (x - y).abs();
+        assert!(
+            diff <= tol * scale,
+            "{context}\nblade {}: {x} != {y} (|diff| = {diff:e}, allowed {:e})\nactual:   {actual:?}\nexpected: {expected:?}",
+            BladeIndex::new(blade),
+            tol * scale,
+        );
+    }
+}
+
+/// A random sparse value of a `dim`-dimensional algebra as (blade, coefficient) pairs: a scalar
+/// plus up to `count` blades of grade 1 to 3. A repeated blade's coefficients add up.
+pub(crate) fn sparse_blades(
+    dim: u32,
+    count: usize,
+) -> impl Strategy<Value = Vec<(BladeIndex, f64)>> {
+    let blade = (1..=3_usize).prop_flat_map(move |grade| {
+        prop::sample::subsequence((0..dim).collect::<Vec<_>>(), grade)
+            .prop_map(|vectors| BladeIndex::new(vectors.iter().fold(0, |bits, k| bits | 1 << k)))
+    });
+    (
+        -2.0..2.0_f64,
+        prop::collection::vec((blade, -2.0..2.0_f64), 0..=count),
+    )
+        .prop_map(|(scalar, mut blades)| {
+            blades.push((BladeIndex::SCALAR, scalar));
+            blades
+        })
 }
 
 /// Invokes `$each!(name, bits, p, q, r)` for every signature (p, q, r) from 3 to 6 dimensions,

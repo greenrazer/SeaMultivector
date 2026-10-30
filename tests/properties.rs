@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Dense, DenseArray, assert_close};
+use common::{Dense, DenseArray, assert_close, assert_sparse_close_in, sparse_blades};
 use proptest::prelude::*;
 use seagrass_math::prelude::*;
 
@@ -121,7 +121,7 @@ macro_rules! identities {
                 #[test]
                 fn display_round_trips_through_parsing(a in sparse($dim), zero in 0..1usize << $dim) {
                     let mut a = mv(&a);
-                    a += &<$ty>::from_blades(a.metric(), [(BladeIndex::new(zero as u8), 0.0)]).unwrap();
+                    a += &<$ty>::from_blades(a.metric(), [(BladeIndex::new(zero as u32), 0.0)]).unwrap();
                     prop_assert_eq!(a.to_string().parse::<$ty>().unwrap(), a);
                 }
 
@@ -155,3 +155,106 @@ identities!(two_null_3_0_2, Multivector<f64, Dyn5>, 5, 3, 0, 2);
 identities!(split_3_3, Multivector<f64, Dyn6>, 6, 3, 3, 0);
 identities!(mixed_4_1_1, Multivector<f64, Dyn6>, 6, 4, 1, 1);
 identities!(euclidean_6, Multivector<f64, Dyn6>, 6, 6, 0, 0);
+
+/// The identities above in 15 to 18 dimensions, whose 2^n blades are too many to enumerate:
+/// random blades instead of every blade, and sparse values, a scalar plus up to eight blades of
+/// grade 1 to 3.
+macro_rules! high_identities {
+    ($name:ident, $metric:ty, $dim:literal, $p:literal, $q:literal, $r:literal) => {
+        mod $name {
+            use super::*;
+
+            type Value = Multivector<f64, $metric>;
+
+            fn metric() -> $metric {
+                <$metric>::new($p, $q, $r).unwrap()
+            }
+
+            fn mv(blades: &[(BladeIndex, f64)]) -> Value {
+                Value::from_blades(metric(), blades.iter().copied()).unwrap()
+            }
+
+            fn basis_blade(bits: u32) -> Value {
+                Value::basis(metric(), BladeIndex::new(bits))
+            }
+
+            const PSEUDOSCALAR: u32 = (1 << $dim) - 1;
+
+            proptest! {
+                #[test]
+                fn complements_wedge_with_their_blade_to_the_pseudoscalar(blade in 0..1_u32 << $dim) {
+                    let (b, pseudoscalar) = (basis_blade(blade), basis_blade(PSEUDOSCALAR));
+                    prop_assert_eq!(&b.right_complemented() ^ &b, pseudoscalar.clone());
+                    prop_assert_eq!(&b ^ &b.left_complemented(), pseudoscalar);
+                }
+
+                #[test]
+                fn undual_matches_its_definition(blade in 0..1_u32 << $dim) {
+                    let b = basis_blade(blade);
+                    if $r == 0 {
+                        let product = &b * &basis_blade(PSEUDOSCALAR);
+                        assert_sparse_close_in(&b.undual(), &product, TOL, "");
+                    } else {
+                        prop_assert_eq!(b.dual(), b.right_complemented());
+                    }
+                }
+
+                #[test]
+                fn geometric_product_is_associative(
+                    a in sparse_blades($dim, 8),
+                    b in sparse_blades($dim, 8),
+                    c in sparse_blades($dim, 8),
+                ) {
+                    let (a, b, c) = (mv(&a), mv(&b), mv(&c));
+                    assert_sparse_close_in(&(&(&a * &b) * &c), &(&a * &(&b * &c)), TOL, "");
+                }
+
+                #[test]
+                fn reverse_of_product_is_product_of_reverses_swapped(
+                    a in sparse_blades($dim, 8),
+                    b in sparse_blades($dim, 8),
+                ) {
+                    let (a, b) = (mv(&a), mv(&b));
+                    let rhs = &b.reversed() * &a.reversed();
+                    assert_sparse_close_in(&(&a * &b).reversed(), &rhs, TOL, "");
+                }
+
+                #[test]
+                fn undual_inverts_dual(a in sparse_blades($dim, 8)) {
+                    let a = mv(&a);
+                    prop_assert_eq!(a.dual().undual(), a);
+                }
+
+                /// Every stored blade is written, zeros included, in the numbered form above e9.
+                #[test]
+                fn display_round_trips_through_parsing(
+                    a in sparse_blades($dim, 8),
+                    zero in 0..1_u32 << $dim,
+                ) {
+                    let mut a = mv(&a);
+                    a += &mv(&[(BladeIndex::new(zero), 0.0)]);
+                    prop_assert_eq!(a.to_string().parse::<Value>().unwrap(), a);
+                }
+
+                #[test]
+                fn vector_squares_to_quadratic_form(v in prop::collection::vec(-2.0..2.0_f64, $dim)) {
+                    let blades: Vec<_> =
+                        v.iter().enumerate().map(|(k, &c)| (BladeIndex::new(1 << k), c)).collect();
+                    let x = mv(&blades);
+                    let form: f64 = v
+                        .iter()
+                        .enumerate()
+                        .map(|(k, c)| if k < $p { c * c } else if k < $p + $q { -c * c } else { 0.0 })
+                        .sum();
+                    assert_sparse_close_in(&(&x * &x), &Value::from_scalar(metric(), form), TOL, "");
+                }
+            }
+        }
+    };
+}
+
+high_identities!(euclidean_18, Dyn18, 18, 18, 0, 0);
+high_identities!(minkowski_17_1, Dyn18, 18, 17, 1, 0);
+high_identities!(quadric_conformal, Dyn15, 15, 9, 6, 0);
+high_identities!(pga_16, Dyn17, 17, 16, 0, 1);
+high_identities!(mixed_12_3_1, Dyn16, 16, 12, 3, 1);

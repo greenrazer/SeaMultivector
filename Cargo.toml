@@ -1,9 +1,9 @@
 [package]
 name = "seagrass-math"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Sparse geometric algebra for any signature up to 6 dimensions, with product structure from bitset tricks"
+description = "Sparse geometric algebra for any signature up to 18 dimensions, with product structure from bitset tricks"
 license = "MIT OR Apache-2.0"
 readme = "readme.md"
 repository = "https://github.com/greenrazer/seagrass-math"
@@ -62,6 +62,10 @@ harness = false
 
 [[bench]]
 name = "compare"
+harness = false
+
+[[bench]]
+name = "high_dimensions"
 harness = false
 
 [lints.rust]

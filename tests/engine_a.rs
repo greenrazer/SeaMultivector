@@ -76,7 +76,7 @@ where
 
 /// Collects `(blade index, coefficient)` pairs in iteration order. The blade index is the
 /// bitmask of its basis vectors: e1 = 1, e2 = 2, e3 = 4, e4 = 8, so e12 = 3, e134 = 13.
-fn blades<'a>(items: impl IntoIterator<Item = (BladeIndex, &'a f32)>) -> Vec<(u8, f32)> {
+fn blades<'a>(items: impl IntoIterator<Item = (BladeIndex, &'a f32)>) -> Vec<(u32, f32)> {
     items
         .into_iter()
         .map(|(index, c)| (index.bits(), *c))
@@ -84,7 +84,7 @@ fn blades<'a>(items: impl IntoIterator<Item = (BladeIndex, &'a f32)>) -> Vec<(u8
 }
 
 /// Parses single-blade strings such as `"3e12"` into `(blade index, coefficient)` pairs.
-fn expected_blades(terms: &[&str]) -> Vec<(u8, f32)> {
+fn expected_blades(terms: &[&str]) -> Vec<(u32, f32)> {
     terms
         .iter()
         .map(|term| {

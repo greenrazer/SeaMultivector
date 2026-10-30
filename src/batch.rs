@@ -5,14 +5,20 @@ use std::ops::Range;
 #[cfg(feature = "nalgebra")]
 use nalgebra::{Matrix4, Vector3};
 
-use crate::blade::{BladeIndex, BladeSet};
+#[cfg(feature = "nalgebra")]
+use crate::blade::WordSet;
+use crate::blade::{BladeIndex, BladeSet, Grades};
 use crate::coefficient::Coefficient;
 use crate::error::BladeError;
 use crate::metric::Metric;
 #[cfg(feature = "nalgebra")]
 use crate::metric::Pga3;
 use crate::multivector::Multivector;
-use crate::plan::{Op, ProductPlan, SandwichPlan, with_product_plan, with_sandwich_plan};
+use crate::plan::matrix::ValueMatrix;
+use crate::plan::{
+    Op, PlanEntry, PlanTerm, ProductPlan, Sandwich, SandwichPlan, Slot, with_product_plan,
+    with_sandwich_plan,
+};
 #[cfg(feature = "nalgebra")]
 use crate::typed::Motor;
 
@@ -101,9 +107,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     ///
     /// Panics if a value's runtime metric differs from `metric`.
     pub fn from_values<V: AsRef<Multivector<T, M>>>(metric: M, values: &[V]) -> Self {
-        let blades = values
-            .iter()
-            .fold(M::Bits::EMPTY, |union, v| union | v.as_ref().blades());
+        let blades = values.iter().fold(M::Bits::default(), |union, v| {
+            union.union(v.as_ref().blades())
+        });
         let mut batch = Self::zeros(metric, blades, values.len());
         for (i, value) in values.iter().enumerate() {
             batch
@@ -147,8 +153,8 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     }
 
     /// The blades every element stores.
-    pub fn blades(&self) -> M::Bits {
-        self.blades
+    pub fn blades(&self) -> &M::Bits {
+        &self.blades
     }
 
     /// The number of elements.
@@ -194,7 +200,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
         let coefficients = (0..self.blades.count_ones() as usize)
             .map(|k| self.planes[k * self.len + i])
             .collect();
-        Multivector::from_raw(self.metric, self.blades, coefficients)
+        Multivector::from_raw(self.metric, self.blades.clone(), coefficients)
     }
 
     /// Replaces element `i` with `value`, writing zeros to the blades it does not store.
@@ -217,7 +223,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
             value.metric(),
             "the value has a different metric"
         );
-        if let Some(index) = (value.blades() & !self.blades).iter().next() {
+        if let Some(index) = value.blades().difference(&self.blades).iter().next() {
             return Err(BladeError::NotStored { index });
         }
         for (slot, index) in self.blades.iter().enumerate() {
@@ -237,7 +243,30 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     ///
     /// Panics if the batches differ in length or runtime metric.
     pub fn product(&self, op: Product, rhs: &Self) -> Self {
-        self.product_with(op, rhs, false)
+        self.product_with(op, Grades::ALL, rhs, false)
+    }
+
+    /// The elementwise product `op(self[i], rhs[i])`, keeping only the blades whose grade is in
+    /// `grades`. The plan leaves out the others, so they are neither computed nor stored.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batches differ in length or runtime metric.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use seagrass_math::prelude::*;
+    ///
+    /// let a = Multivector::<f64, Euclid3>::from_str("e1 + e2").unwrap();
+    /// let b = Multivector::<f64, Euclid3>::from_str("e1 + 2e3").unwrap();
+    /// let (x, y) = (Batch::from_values(Euclid3::default(), &[&a]), Batch::from_values(Euclid3::default(), &[&b]));
+    /// // The bivector part of the geometric product of two vectors is their outer product.
+    /// let bivectors = x.product_kept(Product::Geometric, &y, Grades::only(2));
+    /// assert_eq!(bivectors.get(0), &a ^ &b);
+    /// ```
+    pub fn product_kept(&self, op: Product, rhs: &Self, grades: Grades) -> Self {
+        self.product_with(op, grades, rhs, false)
     }
 
     /// The elementwise geometric product.
@@ -255,7 +284,99 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     ///
     /// Panics if the batches differ in length or runtime metric.
     pub fn sandwich(&self, x: &Self) -> Self {
-        self.sandwich_with(x, false)
+        self.sandwich_with(Grades::ALL, x, false)
+    }
+
+    /// The elementwise sandwich `self[i] * x[i] * reverse(self[i])`, keeping only the blades
+    /// whose grade is in `grades`, such as grade 1 for rotors applied to vectors, whose plans
+    /// otherwise carry the terms of grades that cancel.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batches differ in length or runtime metric.
+    pub fn sandwich_kept(&self, x: &Self, grades: Grades) -> Self {
+        self.sandwich_with(grades, x, false)
+    }
+
+    /// `op(value, rhs[i])`: the plan summed with `value` into a matrix that every element of
+    /// `rhs` multiplies.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` has a different runtime metric.
+    pub(crate) fn product_by_value(
+        op: Product,
+        kept: Grades,
+        value: &Multivector<T, M>,
+        rhs: &Self,
+        parallel: bool,
+    ) -> Self {
+        rhs.assert_value_metric(value);
+        let (metric, blades) = (&rhs.metric, &rhs.blades);
+        with_product_plan(op.op(), kept, metric, value.blades(), blades, |plan| {
+            rhs.times_matrix(&ValueMatrix::of_lhs(plan, value.coefficients()), parallel)
+        })
+    }
+
+    /// `op(lhs[i], value)`, as [`product_by_value`](Self::product_by_value) does it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` has a different runtime metric.
+    pub(crate) fn product_by_value_rhs(
+        op: Product,
+        kept: Grades,
+        lhs: &Self,
+        value: &Multivector<T, M>,
+        parallel: bool,
+    ) -> Self {
+        lhs.assert_value_metric(value);
+        let (metric, blades) = (&lhs.metric, &lhs.blades);
+        with_product_plan(op.op(), kept, metric, blades, value.blades(), |plan| {
+            lhs.times_matrix(&ValueMatrix::of_rhs(plan, value.coefficients()), parallel)
+        })
+    }
+
+    /// `versor * x[i] * reverse(versor)`: the sandwich plan summed with the versor into a matrix
+    /// that every element of `x` multiplies.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `versor` has a different runtime metric.
+    pub(crate) fn sandwich_by_value(
+        kept: Grades,
+        versor: &Multivector<T, M>,
+        x: &Self,
+        parallel: bool,
+    ) -> Self {
+        x.assert_value_metric(versor);
+        let slots = x.blades.count_ones() as usize;
+        with_sandwich_plan(kept, &x.metric, versor.blades(), &x.blades, |plan| {
+            x.times_matrix(
+                &ValueMatrix::of_sandwich(plan, versor.coefficients(), slots),
+                parallel,
+            )
+        })
+    }
+
+    /// The batch multiplied by `matrix`: output plane k is the sum, over row k's pairs, of the
+    /// coefficient times the plane of the pair's slot.
+    pub(crate) fn times_matrix(&self, matrix: &ValueMatrix<T, M::Bits>, parallel: bool) -> Self {
+        let mut out = Self::zeros(self.metric, M::Bits::default(), 0);
+        Self::reset(&mut out, self.metric, matrix.output().clone(), self.len);
+        let (planes, len) = (self.planes.as_slice(), self.len);
+        run_blocks(&mut out.planes, len, parallel, |range, out, offset| {
+            matrix_block(matrix, (planes, len), range, out, offset);
+        });
+        out
+    }
+
+    fn assert_value_metric(&self, value: &Multivector<T, M>) {
+        assert_eq!(
+            self.metric,
+            value.metric(),
+            "the value has a different metric"
+        );
     }
 
     pub(crate) fn assert_matches(&self, rhs: &Self) {
@@ -263,76 +384,148 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
         assert_eq!(self.len, rhs.len, "batches have different lengths");
     }
 
-    pub(crate) fn product_with(&self, op: Product, rhs: &Self, parallel: bool) -> Self {
-        let mut out = Self::zeros(self.metric, M::Bits::EMPTY, 0);
-        self.product_into(op, rhs, &mut out, parallel);
+    pub(crate) fn product_with(
+        &self,
+        op: Product,
+        kept: Grades,
+        rhs: &Self,
+        parallel: bool,
+    ) -> Self {
+        let mut out = Self::zeros(self.metric, M::Bits::default(), 0);
+        self.product_into(op, kept, rhs, &mut out, parallel);
         out
     }
 
-    pub(crate) fn sandwich_with(&self, x: &Self, parallel: bool) -> Self {
-        let mut out = Self::zeros(self.metric, M::Bits::EMPTY, 0);
-        self.sandwich_into(x, &mut out, parallel);
+    pub(crate) fn sandwich_with(&self, kept: Grades, x: &Self, parallel: bool) -> Self {
+        let mut out = Self::zeros(self.metric, M::Bits::default(), 0);
+        self.sandwich_into(kept, x, &mut out, parallel);
         out
     }
 
     /// Gives `out` these blades and length, reusing its allocation. The coefficients are left
     /// as they are; the kernels overwrite every one.
     fn reset(out: &mut Self, metric: M, blades: M::Bits, len: usize) {
+        out.planes
+            .resize(blades.count_ones() as usize * len, T::zero());
         out.metric = metric;
         out.blades = blades;
         out.len = len;
-        out.planes
-            .resize(blades.count_ones() as usize * len, T::zero());
     }
 
     /// The elementwise product written into `out`, whose allocation is reused. Writing into a
     /// batch that is already the right size avoids allocating (and, for large batches, the page
     /// faults of touching fresh memory).
-    pub(crate) fn product_into(&self, op: Product, rhs: &Self, out: &mut Self, parallel: bool) {
-        self.product_into_with(op, rhs, out, parallel, product_block);
+    pub(crate) fn product_into(
+        &self,
+        op: Product,
+        kept: Grades,
+        rhs: &Self,
+        out: &mut Self,
+        parallel: bool,
+    ) {
+        self.product_into_with(op, kept, rhs, out, parallel, product_block);
     }
 
     /// Like [`product_into`](Self::product_into), with `kernel` computing each block.
     pub(crate) fn product_into_with(
         &self,
         op: Product,
+        kept: Grades,
         rhs: &Self,
         out: &mut Self,
         parallel: bool,
-        kernel: impl Fn(&ProductPlan, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync,
+        kernel: impl ProductKernel<T, M::Bits>,
     ) {
         self.assert_matches(rhs);
-        with_product_plan(op.op(), &self.metric, self.blades, rhs.blades, |plan| {
-            Self::reset(out, self.metric, plan.output(), self.len);
-            let inputs = (self.planes.as_slice(), rhs.planes.as_slice(), self.len);
-            run_blocks(&mut out.planes, self.len, parallel, |range, out, offset| {
-                kernel(plan, inputs, range, out, offset);
-            });
+        with_product_plan(
+            op.op(),
+            kept,
+            &self.metric,
+            &self.blades,
+            &rhs.blades,
+            |plan| {
+                Self::run_product(plan, self, rhs, out, parallel, &kernel);
+            },
+        );
+    }
+
+    /// Runs `plan` on `lhs` and `rhs` into `out`, a block at a time with `kernel`.
+    fn run_product(
+        plan: &ProductPlan<M::Bits>,
+        lhs: &Self,
+        rhs: &Self,
+        out: &mut Self,
+        parallel: bool,
+        kernel: &impl ProductKernel<T, M::Bits>,
+    ) {
+        Self::reset(out, lhs.metric, plan.output().clone(), lhs.len);
+        let inputs = (lhs.planes.as_slice(), rhs.planes.as_slice(), lhs.len);
+        run_blocks(&mut out.planes, lhs.len, parallel, |range, out, offset| {
+            kernel(plan, inputs, range, out, offset);
         });
     }
 
     /// The elementwise sandwich written into `out`, whose allocation is reused.
-    pub(crate) fn sandwich_into(&self, x: &Self, out: &mut Self, parallel: bool) {
-        self.sandwich_into_with(x, out, parallel, sandwich_block);
+    pub(crate) fn sandwich_into(&self, kept: Grades, x: &Self, out: &mut Self, parallel: bool) {
+        self.sandwich_into_with(kept, x, out, parallel, sandwich_block, product_block);
     }
 
-    /// Like [`sandwich_into`](Self::sandwich_into), with `kernel` computing each block.
+    /// Like [`sandwich_into`](Self::sandwich_into), with `kernel` computing each block of merged
+    /// terms, and `products` each block of the two products of a sandwich too large to merge.
     pub(crate) fn sandwich_into_with(
         &self,
+        kept: Grades,
         x: &Self,
         out: &mut Self,
         parallel: bool,
-        kernel: impl Fn(&SandwichPlan, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync,
+        kernel: impl SandwichKernel<T, M::Bits>,
+        products: impl ProductKernel<T, M::Bits>,
     ) {
         self.assert_matches(x);
-        with_sandwich_plan(&self.metric, self.blades, x.blades, |plan| {
-            Self::reset(out, self.metric, plan.output(), self.len);
-            let inputs = (self.planes.as_slice(), x.planes.as_slice(), self.len);
-            run_blocks(&mut out.planes, self.len, parallel, |range, out, offset| {
-                kernel(plan, inputs, range, out, offset);
-            });
-        });
+        with_sandwich_plan(
+            kept,
+            &self.metric,
+            &self.blades,
+            &x.blades,
+            |plan| match plan {
+                Sandwich::Merged(plan) => {
+                    Self::reset(out, self.metric, plan.output().clone(), self.len);
+                    let inputs = (self.planes.as_slice(), x.planes.as_slice(), self.len);
+                    run_blocks(&mut out.planes, self.len, parallel, |range, out, offset| {
+                        kernel(plan, inputs, range, out, offset);
+                    });
+                }
+                Sandwich::Split { first, second } => {
+                    let mut middle = Self::zeros(self.metric, M::Bits::default(), 0);
+                    Self::run_product(first, self, x, &mut middle, parallel, &products);
+                    Self::run_product(second, &middle, self, out, parallel, &products);
+                }
+            },
+        );
     }
+}
+
+/// A kernel computing one block of an elementwise product: from the plan, the inputs, the
+/// block's element range, the chunk's slice of every output plane and the block's offset in them.
+pub(crate) trait ProductKernel<T, B: BladeSet>:
+    Fn(&ProductPlan<B>, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync
+{
+}
+
+impl<T, B: BladeSet, F> ProductKernel<T, B> for F where
+    F: Fn(&ProductPlan<B>, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync
+{
+}
+
+/// A kernel computing one block of an elementwise sandwich of merged terms.
+pub(crate) trait SandwichKernel<T, B: BladeSet>:
+    Fn(&SandwichPlan<B>, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync
+{
+}
+
+impl<T, B: BladeSet, F> SandwichKernel<T, B> for F where
+    F: Fn(&SandwichPlan<B>, Inputs<'_, T>, Range<usize>, &mut [&mut [T]], usize) + Sync
+{
 }
 
 /// Splits the elements into chunks, one for the calling thread or a few per core with the
@@ -387,8 +580,8 @@ fn chunk_len(len: usize, parallel: bool) -> usize {
 
 /// One block of an elementwise bilinear product. Each element sums its plan entries in plan
 /// order, as the single-value product does, so the results agree bit for bit.
-fn product_block<T: Coefficient>(
-    plan: &ProductPlan,
+fn product_block<T: Coefficient, B: BladeSet>(
+    plan: &ProductPlan<B>,
     (lhs, rhs, len): Inputs<'_, T>,
     range: Range<usize>,
     out: &mut [&mut [T]],
@@ -405,13 +598,16 @@ fn product_block<T: Coefficient>(
         // The first entry starts the sum from zero, as the single-value product does.
         multiply_start(
             out,
-            slot(lhs, first.lhs),
-            slot(rhs, first.rhs),
-            first.negative,
+            slot(lhs, first.lhs().index()),
+            slot(rhs, first.rhs().index()),
+            first.negative(),
         );
         for entry in rest {
-            let (a, b) = (slot(lhs, entry.lhs), slot(rhs, entry.rhs));
-            if entry.negative {
+            let (a, b) = (
+                slot(lhs, entry.lhs().index()),
+                slot(rhs, entry.rhs().index()),
+            );
+            if entry.negative() {
                 multiply_subtract(out, a, b);
             } else {
                 multiply_add(out, a, b);
@@ -421,8 +617,8 @@ fn product_block<T: Coefficient>(
 }
 
 /// One block of an elementwise sandwich, term by term as the single-value plan runs.
-fn sandwich_block<T: Coefficient>(
-    plan: &SandwichPlan,
+fn sandwich_block<T: Coefficient, B: BladeSet>(
+    plan: &SandwichPlan<B>,
     (m, x, len): Inputs<'_, T>,
     range: Range<usize>,
     out: &mut [&mut [T]],
@@ -433,11 +629,35 @@ fn sandwich_block<T: Coefficient>(
         let out = &mut out[offset..offset + count];
         out.fill(T::zero());
         for term in terms {
-            let first = &m[usize::from(term.first) * len + range.start..][..count];
-            let operand = &x[usize::from(term.operand) * len + range.start..][..count];
-            let second = &m[usize::from(term.second) * len + range.start..][..count];
-            let c = T::from(term.coefficient).expect("small integers are representable");
-            triple_multiply_add(out, (first, operand, second), term.coefficient, c);
+            let first = block_of(m, term.first().index(), len, &range);
+            let operand = block_of(x, term.operand().index(), len, &range);
+            let second = block_of(m, term.second().index(), len, &range);
+            let c = T::from(term.coefficient()).expect("small integers are representable");
+            triple_multiply_add(out, (first, operand, second), term.coefficient(), c);
+        }
+    }
+}
+
+/// One block of a batch multiplied by a matrix, row by row. A row sums in its pairs' order, and
+/// a product's rows keep plan order, so a product by value gives the same bits as the batch
+/// product with the value repeated.
+fn matrix_block<T: Coefficient, B: BladeSet>(
+    matrix: &ValueMatrix<T, B>,
+    (x, len): (&[T], usize),
+    range: Range<usize>,
+    out: &mut [&mut [T]],
+    offset: usize,
+) {
+    let count = range.len();
+    for (row, out) in matrix.rows().zip(out.iter_mut()) {
+        let out = &mut out[offset..offset + count];
+        let Some((&(first, c), rest)) = row.split_first() else {
+            out.fill(T::zero());
+            continue;
+        };
+        scale_start(out, block_of(x, first as usize, len, &range), c);
+        for &(slot, c) in rest {
+            scale_add(out, block_of(x, slot as usize, len, &range), c);
         }
     }
 }
@@ -445,10 +665,27 @@ fn sandwich_block<T: Coefficient>(
 // The loops below take their arrays as separate reference parameters, which tells the compiler
 // they do not overlap, so it can vectorize them.
 
+/// `out[i] = 0 + c * a[i]`: the first step of a sum, as [`multiply_start`] takes it.
+#[inline]
+fn scale_start<T: Coefficient>(out: &mut [T], a: &[T], c: T) {
+    let zero = T::zero();
+    for (o, &a) in out.iter_mut().zip(a) {
+        *o = zero + c * a;
+    }
+}
+
+/// `out[i] += c * a[i]`.
+#[inline]
+fn scale_add<T: Coefficient>(out: &mut [T], a: &[T], c: T) {
+    for (o, &a) in out.iter_mut().zip(a) {
+        *o += c * a;
+    }
+}
+
 /// The coefficients of plane `slot` for the elements in `range`.
 #[inline]
-fn block_of<'a, T>(planes: &'a [T], slot: u8, len: usize, range: &Range<usize>) -> &'a [T] {
-    &planes[usize::from(slot) * len + range.start..][..range.len()]
+fn block_of<'a, T>(planes: &'a [T], slot: usize, len: usize, range: &Range<usize>) -> &'a [T] {
+    &planes[slot * len + range.start..][..range.len()]
 }
 
 /// `out[i] = 0 + a[i] * b[i]`, or `0 - a[i] * b[i]` if `negative`: the first step of a sum.
@@ -522,7 +759,7 @@ impl<T: Coefficient> Batch<T, Pga3> {
         planes.extend(points.iter().map(|p| -p.x));
         Self {
             metric: Pga3::default(),
-            blades: <u16 as BladeSet>::GRADE[3],
+            blades: <u16 as WordSet>::GRADE[3],
             len,
             planes,
         }
@@ -549,7 +786,7 @@ impl<T: Coefficient> Batch<T, Pga3> {
     /// The rigid motions of homogeneous matrices, as motors that store every even blade.
     pub fn from_matrices(matrices: &[Matrix4<T>]) -> Self {
         let motors: Vec<Motor<T, Pga3>> = matrices.iter().map(Motor::from).collect();
-        let mut batch = Self::zeros(Pga3::default(), <u16 as BladeSet>::EVEN, matrices.len());
+        let mut batch = Self::zeros(Pga3::default(), <u16 as WordSet>::EVEN, matrices.len());
         for (i, motor) in motors.iter().enumerate() {
             batch
                 .set(i, motor.as_multivector())
@@ -572,6 +809,9 @@ impl<T: Coefficient> Batch<T, Pga3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::{Backend, CpuBackend};
+    use crate::blade::BladeTree;
+    use crate::blade::sealed::Sealed;
     use crate::metric::Dynamic;
     use crate::traits::{
         GeometricProduct, InnerProduct, LeftContraction, OuterProduct, RightContraction,
@@ -584,7 +824,9 @@ mod tests {
         &Multivector<f64, Dynamic<B>>,
     ) -> Multivector<f64, Dynamic<B>>;
 
-    /// Random values with random structures, from a small deterministic generator.
+    /// Random values with random structures, from a small deterministic generator: subsets of
+    /// every blade of a 3D to 6D algebra, or of 24 random blades of a larger one, so that the
+    /// union a batch stores stays small enough to multiply.
     fn values<B: BladeSet>(
         metric: Dynamic<B>,
         count: usize,
@@ -597,9 +839,23 @@ mod tests {
             state ^= state << 17;
             state
         };
+        let pool: Vec<BladeIndex> = if B::DIM <= 6 {
+            (0..B::BLADES).map(BladeIndex::new).collect()
+        } else {
+            let mut pool: Vec<u32> = (0..24).map(|_| next() as u32 & (B::BLADES - 1)).collect();
+            pool.sort_unstable();
+            pool.dedup();
+            pool.into_iter().map(BladeIndex::new).collect()
+        };
         (0..count)
             .map(|_| {
-                let blades = B::from_u64(next() & next());
+                let word = next() & next();
+                let blades = B::from_sorted(
+                    pool.iter()
+                        .enumerate()
+                        .filter(|(k, _)| word >> k & 1 == 1)
+                        .map(|(_, &blade)| blade),
+                );
                 let coefficients = blades
                     .iter()
                     .map(|_| (next() % 2001) as f64 / 500.0 - 2.0)
@@ -633,13 +889,13 @@ mod tests {
             (Product::RightContraction, |a, b| a.right_contraction(b)),
         ];
         let (pa, pb) = (
-            |i: usize| padded(&a[i], batch_a.blades()),
-            |i: usize| padded(&b[i], batch_b.blades()),
+            |i: usize| padded(&a[i], batch_a.blades().clone()),
+            |i: usize| padded(&b[i], batch_b.blades().clone()),
         );
         for (op, f) in single {
             let batch = batch_a.product(op, &batch_b);
             assert_eq!(
-                batch_a.product_with(op, &batch_b, true),
+                batch_a.product_with(op, Grades::ALL, &batch_b, true),
                 batch,
                 "{op:?} in parallel"
             );
@@ -668,6 +924,121 @@ mod tests {
         check::<u16>(1, 3, 0);
         check::<u32>(4, 1, 0);
         check::<u64>(3, 2, 1);
+    }
+
+    #[test]
+    fn elementwise_products_equal_single_value_products_in_10d_and_18d() {
+        check::<BladeTree<10>>(8, 1, 1);
+        check::<BladeTree<18>>(17, 1, 0);
+        check::<BladeTree<18>>(14, 3, 1);
+    }
+
+    /// Products by value equal the batch products with the value repeated, bit for bit, keeping
+    /// every grade or the even ones; sandwiches by value sum each matrix entry first, so they
+    /// agree to rounding.
+    fn by_value_matches_the_batch_form<B: BladeSet>(
+        value: &Multivector<f64, Dynamic<B>>,
+        x: &Batch<f64, Dynamic<B>>,
+        what: &str,
+    ) {
+        let cpu = CpuBackend::default();
+        let repeated = Batch::from_values(x.metric(), &vec![value.clone(); x.len()]);
+        let ops = [
+            Product::Geometric,
+            Product::Outer,
+            Product::Inner,
+            Product::LeftContraction,
+            Product::RightContraction,
+        ];
+        for op in ops {
+            for kept in [Grades::ALL, Grades::EVEN] {
+                assert_eq!(
+                    cpu.product_by_value_kept(op, value, x, kept),
+                    repeated.product_kept(op, x, kept),
+                    "{what}: {op:?} by value, {kept:?}"
+                );
+                assert_eq!(
+                    cpu.product_by_value_rhs_kept(op, x, value, kept),
+                    x.product_kept(op, &repeated, kept),
+                    "{what}: {op:?} by value on the right, {kept:?}"
+                );
+            }
+        }
+        let (by_value, expected) = (cpu.sandwich_by_value(value, x), repeated.sandwich(x));
+        assert_eq!(
+            by_value.blades(),
+            expected.blades(),
+            "{what}: sandwich blades"
+        );
+        let l1 = |v: &[f64]| v.iter().map(|c| c.abs()).sum::<f64>();
+        let scale = l1(value.coefficients()).powi(2) * l1(x.planes()).max(1.0);
+        for (k, (a, b)) in by_value.planes().iter().zip(expected.planes()).enumerate() {
+            assert!(
+                (a - b).abs() <= 1e-14 * scale,
+                "{what}: sandwich coefficient {k}: {a} != {b}"
+            );
+        }
+    }
+
+    #[test]
+    fn products_by_value_match_their_batch_forms() {
+        for (p, q, r) in [(3, 0, 1), (1, 3, 0)] {
+            let metric = Dynamic::<u16>::new(p, q, r).unwrap();
+            let x = Batch::from_values(metric, &values(metric, BLOCK + 9, 5));
+            for (i, value) in values(metric, 4, 6).iter().enumerate() {
+                by_value_matches_the_batch_form(value, &x, &format!("({p},{q},{r}) value {i}"));
+            }
+        }
+        let metric = Dynamic::<u64>::new(4, 1, 1).unwrap();
+        let x = Batch::from_values(metric, &values(metric, 40, 7));
+        for (i, value) in values(metric, 3, 8).iter().enumerate() {
+            by_value_matches_the_batch_form(value, &x, &format!("(4,1,1) value {i}"));
+        }
+        // An 18D value of a rotor's shape, a scalar and the bivectors e(k+1) e(k+2), on vectors.
+        let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+        let rotor = Multivector::from_blades(
+            metric,
+            (0..17_u32)
+                .map(|k| (BladeIndex::new(0b11 << k), 0.1 * f64::from(k + 1)))
+                .chain([(BladeIndex::SCALAR, 0.9)]),
+        )
+        .unwrap();
+        let vectors: BladeTree<18> =
+            BladeTree::from_sorted((0..18).map(|k| BladeIndex::new(1 << k)));
+        let planes = (0..18 * 30).map(|k| f64::from(k % 7) - 3.0).collect();
+        let x = Batch::from_planes(metric, vectors, 30, planes).unwrap();
+        by_value_matches_the_batch_form(&rotor, &x, "18D rotor on vectors");
+    }
+
+    /// The matrix of a unit motor on PGA3D points is the motor's homogeneous 4 × 4 matrix, the
+    /// one the hand-written WGSL shader of `BENCHMARKS.md` multiplies points by, with the
+    /// coordinates in blade order and sign: e123, e124, e134 and e234 hold w, -z, y and -x.
+    #[cfg(feature = "nalgebra")]
+    #[test]
+    fn a_motor_on_points_is_its_homogeneous_matrix() {
+        let motor = Motor::<f64, Pga3>::new_translation_motor(1.0, -2.0, 0.5)
+            * Motor::<f64, Pga3>::new_rotation_motor(0.3, -0.2, 1.1);
+        let (matrix, _) = motor.to_homogeneous_transformation_matrices();
+        let points = <u16 as WordSet>::GRADE[3];
+        // Element j holds point blade j alone, so moved element j is column j of the matrix.
+        let mut planes = vec![0.0; 16];
+        for j in 0..4 {
+            planes[j * 4 + j] = 1.0;
+        }
+        let basis = Batch::from_planes(Pga3::default(), points, 4, planes).unwrap();
+        let moved = CpuBackend::default().sandwich_by_value(motor.as_multivector(), &basis);
+        assert_eq!(*moved.blades(), points);
+        let (coordinate, sign) = ([3, 2, 1, 0], [1.0, -1.0, 1.0, -1.0]);
+        for o in 0..4 {
+            for j in 0..4 {
+                let expected = sign[o] * sign[j] * matrix[(coordinate[o], coordinate[j])];
+                let got = moved.planes()[o * 4 + j];
+                assert!(
+                    (got - expected).abs() < 1e-12,
+                    "row {o}, column {j}: {got} != {expected}"
+                );
+            }
+        }
     }
 
     #[test]

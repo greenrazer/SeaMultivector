@@ -1,13 +1,16 @@
-//! Golden values in every signature (p, q, r) from 3 to 6 dimensions.
+//! Golden values in every signature (p, q, r) from 3 to 6 dimensions, and in three signatures
+//! of 15 and 18 dimensions.
 //!
 //! `tests/fixtures/golden/p_q_r.txt` holds random inputs `a` and `b` and the expected result of
 //! every operation, computed once by an independent implementation. Each test reads its
 //! signature's file, runs every operation in Seagrass, once with the compile-time
 //! `Signature<P, Q, R>` and once with the runtime `Dynamic`, and compares the results.
 //!
-//! The first case of every file multiplies two values that store every blade, so each operation
-//! is checked on every pair of blades. Coefficients are small integers, so the expected results
-//! are exact and any difference is an error, not rounding.
+//! The first case of every 3D to 6D file multiplies two values that store every blade, so each
+//! operation is checked on every pair of blades. Above 6D, where an algebra has up to 2^18
+//! blades, the cases are structured instead: vector × vector, bivector × vector, a rotor and a
+//! bivector, a QCGA point and a quadric, and mixed sparse values. Coefficients are small integers
+//! and halves, so the expected results are exact and any difference is an error, not rounding.
 //!
 //! The stored values follow Seagrass's definitions: `a | b` is the left plus the right contraction
 //! with the scalar part counted once, the duals in degenerate signatures are the right and left
@@ -16,7 +19,8 @@
 
 mod common;
 
-use common::{DenseArray, TOL_F64, assert_close_in, every_signature};
+use common::{TOL_F64, assert_sparse_close_in, every_signature};
+use seagrass_math::BladeTree;
 use seagrass_math::prelude::*;
 
 /// One case of a fixture file: its number and its `name = value` lines.
@@ -106,7 +110,7 @@ fn check<M: Metric>(metric: M, fixture: &str) {
             )
         };
         for (name, op) in binary {
-            assert_close_in(
+            assert_sparse_close_in(
                 &op(&a, &b),
                 &parse(case.value(name)),
                 TOL_F64,
@@ -114,17 +118,11 @@ fn check<M: Metric>(metric: M, fixture: &str) {
             );
         }
         for (name, op) in unary {
-            assert_close_in(&op(&a), &parse(case.value(name)), TOL_F64, &context(name));
+            assert_sparse_close_in(&op(&a), &parse(case.value(name)), TOL_F64, &context(name));
         }
-        let mut scalar = [0.0; 64];
-        scalar[0] = a.scalar_product(&b);
+        let scalar = Multivector::from_scalar(metric, a.scalar_product(&b));
         let name = "scalar product";
-        assert_close_in(
-            &DenseArray(scalar),
-            &parse(case.value(name)),
-            TOL_F64,
-            &context(name),
-        );
+        assert_sparse_close_in(&scalar, &parse(case.value(name)), TOL_F64, &context(name));
     }
 }
 
@@ -150,3 +148,8 @@ macro_rules! test_signature {
 }
 
 every_signature!(test_signature);
+
+// Euclidean 18D, the conformal model of 16D space, and quadric conformal geometric algebra.
+test_signature!(signature_18_0_0, BladeTree<18>, 18, 0, 0);
+test_signature!(signature_17_1_0, BladeTree<18>, 17, 1, 0);
+test_signature!(signature_9_6_0, BladeTree<15>, 9, 6, 0);

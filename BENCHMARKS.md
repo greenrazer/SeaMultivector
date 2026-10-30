@@ -10,6 +10,7 @@ GeForce RTX 3090, on Windows 11.
 * [Batches on the GPU and the CPU](#batches-on-the-gpu-and-the-cpu): millions of values at once
 * [Batches on the CPU with SIMD](#batches-on-the-cpu-with-simd): the SIMD backend against the
   same libraries
+* [18 dimensions](#18-dimensions): 18D products on every backend, single values, and plan builds
 
 ## At a glance
 
@@ -514,3 +515,96 @@ every multiply-add reads both of its operands from the planes, where code genera
 algebra keeps them in registers. A one-off version of the motor × motor loop written with raw
 AVX2 intrinsics and compiled for the native CPU ran at 13 to 17 cycles per element, against 14 for
 `SimdBackend` at 10k, so the portable SIMD code costs nothing measurable over intrinsics.
+
+## 18 dimensions
+
+Products of 18D values in (17, 1, 0), the conformal model of 16D space, whose blade sets are trees
+([how](ARCHITECTURE.md#beyond-six-dimensions-a-tree-of-bitsets)). Batches come from
+`cargo run --release --example gpu_bench --features gpu,rayon,simd -- --18d` and single values from
+`cargo bench --bench high_dimensions`, on the same machine; the batch rows are in
+[`docs/gpu_bench.csv`](docs/gpu_bench.csv) and the CPU ones also in
+[`docs/cpu_bench.csv`](docs/cpu_bench.csv).
+
+Every operand stores every blade of its grade: 18 for a vector, 153 for a bivector, 816 for a
+trivector. The GPU rows are three backends: "specialised" writes a shader for each plan of up to
+4,096 multiply-adds and runs larger 7D to 18D plans on the tree kernel, "interpreted" runs every
+plan on the staged interpreter, and "tree kernel" runs every 18D plan on the tree kernel, however
+small.
+
+### Batches
+
+Millions of elements per second with the data in place, as in the tables above, at the largest
+batch whose output fits 1 GiB:
+
+| Product | Elements | GPU, specialised | GPU, interpreted | GPU, tree kernel | SIMD, 24 threads | CPU, 1 thread |
+|---|---:|---:|---:|---:|---:|---:|
+| vector × vector | 1M | 1,015 | 786 | 735 | 18.7 | 9.4 |
+| bivector × vector | 262,144 | 192 | 103 | 124 | 3.2 | 1.1 |
+| bivector × bivector | 65,536 | 22.7 | 12.5 | 22.4 | 0.8 | 0.2 |
+| trivector × vector | 65,536 | 5.6 | 4.9 | 10.8 | 0.7 | 0.2 |
+| trivector × trivector | 8,192 | 0.135 | 0.021 | 0.028 | 0.051 | 0.005 |
+| one rotor on each vector, grade 1 kept, by value | 1M | 219 | 170 | 170 | 41.2 | 11.9 |
+
+And at 8,192 elements:
+
+| Product | GPU, specialised | GPU, interpreted | GPU, tree kernel | SIMD, 24 threads | CPU, 1 thread |
+|---|---:|---:|---:|---:|---:|
+| vector × vector | 423 | 283 | 254 | 20.5 | 22.8 |
+| bivector × vector | 134 | 77.0 | 80.0 | 6.4 | 1.6 |
+| bivector × bivector | 17.6 | 9.0 | 17.7 | 0.7 | 0.2 |
+| trivector × vector | 9.5 | 7.5 | 9.2 | 0.7 | 0.3 |
+| one rotor on each vector, grade 1 kept, by value | 41.4 | 44.3 | 44.5 | 20.0 | 17.3 |
+
+* The GPU runs 18D products 28 to 60 times as fast as the SIMD backend on 24 threads at the large
+  sizes, up to bivector × bivector.
+* Vector × vector moves 760 bytes per element, so the specialised shader's 1,015 M elements/s is
+  771 GB/s, 82% of the card's 936 GB/s.
+* Bivector × bivector has 23,409 multiply-adds and 3,214 outputs per element, above the
+  specialisation cap. The tree kernel runs it at 22.4 M elements/s against 12.5 for the staged
+  interpreter; the specialised backend runs it on the tree kernel too.
+* One rotor applied to every vector, keeping grade 1, is an 18 × 18 matrix. On the GPU's own clock
+  the specialised backend's matrix shader runs at 5,499 M elements/s, which at 144 bytes per
+  element is 792 GB/s, 85% of the bandwidth. The staged interpreter manages 626. Each call
+  allocates its 75 MB output and builds the matrix on the CPU, which is why the rows above, timed
+  with that included, read 170 to 219.
+* Trivector × trivector, with 665,856 multiply-adds and 21,778 outputs per element, is no GPU
+  workload yet: the staged interpreter reaches 0.021 M elements/s and the tree kernel 0.028 to
+  0.135, around the SIMD backend's 0.051 on 24 threads and far from the 10 its memory traffic
+  would allow. At the default 48 KiB of workgroup memory the staged layout cuts its outputs into
+  1,747 groups, each staging up to 384 of the 1,632 input planes, so every input is read hundreds
+  of times.
+
+### Single values
+
+From `benches/high_dimensions.rs`. The rotor is a scalar plus every bivector; the QCGA points are
+built as in the readme's example, with 15 stored blades each.
+
+| Product | Time |
+|---|---:|
+| 18D vector × vector (18 × 18 blades) | 678 ns |
+| 18D bivector × vector (153 × 18) | 3.40 µs |
+| 18D rotor applied to a vector (154 × 18), every output: 136,494 terms | 234 µs |
+| The same, keeping grade 1: 7,974 terms | 10.1 µs |
+| QCGA point \| point (15 × 15) | 74.5 ns |
+| QCGA point × point (15 × 15) | 470 ns |
+
+### Plan builds
+
+A product's plan is built once per thread and pair of structures, then cached. These are the
+build times in (17, 1, 0) with the 6D leaf plans already cached, as they are after a program's
+first 18D product, from the ignored test `plan_build_times_in_18d`
+(`cargo test --release --lib -- --ignored --nocapture plan_build`):
+
+| Product | Multiply-adds | Build |
+|---|---:|---:|
+| vector × vector | 324 | 16.7 µs |
+| bivector × vector | 2,754 | 108 µs |
+| bivector × bivector | 23,409 | 670 µs |
+| bivector × bivector, grade 2 kept | 4,896 | 181 µs |
+| trivector × vector | 14,688 | 393 µs |
+| trivector × trivector | 665,856 | 13.0 ms |
+
+On the GPU, the tree kernel is compiled from a signature's leaf plans, and rebuilt whenever a
+product needs one it lacks. In `tests/gpu.rs`'s 10D and 18D test, which meets dozens of product
+shapes on four backends, the rebuilds took 0.25 s on average and at most 0.69 s, for shaders of up
+to 345 KB of WGSL.

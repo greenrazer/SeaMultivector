@@ -44,3 +44,39 @@ impl<T: Coefficient, M: Metric> fmt::Display for Multivector<T, M> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metric::Dyn18;
+
+    /// 18D values write their blades in the numbered form above vector 9 and parse back equal.
+    #[test]
+    fn round_trips_18d_values_through_parsing() {
+        let metric = Dyn18::new(17, 1, 0).unwrap();
+        let mut state = 0x27D4_EB2F_1656_67C5_u64;
+        for _ in 0..50 {
+            let blades: Vec<_> = (0..30)
+                .map(|k| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    let bits = (state as u32) & (state >> 32) as u32 & ((1 << 18) - 1);
+                    (BladeIndex::new(bits), f64::from(k) * 0.25 - 3.0)
+                })
+                .collect();
+            let value = Multivector::from_blades(metric, blades).unwrap();
+            let text = value.to_string();
+            assert_eq!(text.parse::<Multivector<f64, Dyn18>>(), Ok(value), "{text}");
+        }
+        let value = Multivector::from_blades(
+            metric,
+            [
+                (BladeIndex::new(1 << 9), 2.0),
+                (BladeIndex::new(1 | 1 << 17), -1.0),
+            ],
+        )
+        .unwrap();
+        assert_eq!(value.to_string(), "17,1,0>2e_10 - e1_18");
+    }
+}

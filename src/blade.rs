@@ -6,16 +6,30 @@ use std::str::FromStr;
 
 use crate::error::ParseError;
 
+mod grades;
 mod set;
 mod tables;
+mod tree;
 
-pub use set::{BladeSet, SetBlades};
+pub use grades::Grades;
+pub(crate) use set::sealed;
+pub use set::{BladeSet, SetBlades, WordSet};
+pub use tree::{BladeTree, TreeBlades};
+
+/// The most basis vectors an algebra has, and so the highest vector a blade can contain.
+pub(crate) const MAX_VECTORS: u8 = 18;
 
 /// The index of a basis blade.
 ///
 /// Bit k is set when the blade contains basis vector e(k+1): e1 is 1, e2 is 2, e12 is 3, e3 is 4.
 /// Multiplying two basis blades lands on the blade whose index is the XOR of theirs. An index
-/// means the same blade in every dimension, so 3D blades are the indices below 8.
+/// means the same blade in every dimension, so 3D blades are the indices below 8, and an index
+/// has room for the 18 vectors of the largest algebra.
+///
+/// The text form is `1` for the scalar and `e` followed by the vector numbers in ascending order.
+/// Vectors up to 9 take one digit each, as in `e124`. A blade with a vector above 9 is written
+/// with its numbers joined by `_`, as in `e1_10_18`, and a lone vector above 9 with a leading `_`,
+/// as in `e_12`, since `e12` is e1 ∧ e2.
 ///
 /// # Examples
 ///
@@ -26,9 +40,11 @@ pub use set::{BladeSet, SetBlades};
 /// assert_eq!(BladeIndex::E12.grade(), 2);
 /// assert_eq!(BladeIndex::E1.bits() ^ BladeIndex::E12.bits(), BladeIndex::E2.bits());
 /// assert_eq!(BladeIndex::E134.to_string(), "e134");
+/// assert_eq!(BladeIndex::new(1 | 1 << 9 | 1 << 17).to_string(), "e1_10_18");
+/// assert_eq!("e_12".parse::<BladeIndex>(), Ok(BladeIndex::new(1 << 11)));
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct BladeIndex(u8);
+pub struct BladeIndex(u32);
 
 macro_rules! blade {
     ($name:ident, $bits:literal) => {
@@ -108,14 +124,14 @@ impl BladeIndex {
     ///
     /// # Panics
     ///
-    /// Panics if `bits` is 64 or more, which no algebra of up to 6 dimensions contains.
-    pub const fn new(bits: u8) -> Self {
-        assert!(bits < 64, "blade bitmask must be below 64");
+    /// Panics if `bits` is 2¹⁸ or more, which no algebra of up to 18 dimensions contains.
+    pub const fn new(bits: u32) -> Self {
+        assert!(bits < 1 << MAX_VECTORS, "blade bitmask must be below 2^18");
         Self(bits)
     }
 
     /// The bitmask: bit k is set when the blade contains e(k+1).
-    pub const fn bits(self) -> u8 {
+    pub const fn bits(self) -> u32 {
         self.0
     }
 
@@ -124,9 +140,9 @@ impl BladeIndex {
         self.0.count_ones()
     }
 
-    /// Whether the blade contains basis vector `e{vector}`, numbered from 1.
+    /// Whether the blade contains basis vector `e{vector}`, numbered from 1 to 18.
     pub const fn contains(self, vector: u8) -> bool {
-        vector >= 1 && vector <= 8 && self.0 >> (vector - 1) & 1 == 1
+        vector >= 1 && vector <= MAX_VECTORS && self.0 >> (vector - 1) & 1 == 1
     }
 
     /// The blade's basis vectors in ascending order, numbered from 1.
@@ -139,13 +155,9 @@ impl BladeIndex {
         Positions(self.0)
     }
 
-    /// The blade e1..en holding the first `n` basis vectors.
+    /// The blade e1..en holding the first `n` basis vectors, for `n` up to 18.
     pub(crate) const fn first_vectors(n: u8) -> Self {
-        if n >= 8 {
-            Self(u8::MAX)
-        } else {
-            Self((1 << n) - 1)
-        }
+        Self((1 << n) - 1)
     }
 
     /// Whether the blade holds a basis vector numbered above `n`.
@@ -153,20 +165,63 @@ impl BladeIndex {
         self.0 & !Self::first_vectors(n).0 != 0
     }
 
-    /// Parses the digits after `e`, such as `"124"` for e124.
+    /// Parses what follows `e`: one digit per vector, as in `"124"` for e124, or, when the name
+    /// contains `_`, numbers joined by `_` after an optional leading `_`, as in `"1_10_18"` and
+    /// `"_12"`. Vectors run from 1 to 18 in ascending order; whether the algebra has them is for
+    /// the caller to check.
     pub(crate) fn from_digits(digits: &str) -> Result<Self, ParseError> {
         if digits.is_empty() {
             return Err(ParseError::InvalidBasisBladeIndex);
         }
-        let mut bits = 0_u8;
+        if !digits.as_bytes().contains(&b'_') {
+            let mut bits = 0;
+            let mut last = 0;
+            for &c in digits.as_bytes() {
+                let vector = match c {
+                    b'0' => return Err(ParseError::InvalidBasisVectorZero),
+                    b'1'..=b'9' => u32::from(c - b'0'),
+                    _ => return Err(ParseError::InvalidBasisVector),
+                };
+                if vector == last {
+                    return Err(ParseError::DuplicateBasisVector);
+                }
+                if vector < last {
+                    return Err(ParseError::InvalidBasisVectorOrdering);
+                }
+                last = vector;
+                bits |= 1 << (vector - 1);
+            }
+            return Ok(Self(bits));
+        }
+        let numbers = digits.strip_prefix('_').unwrap_or(digits);
+        if numbers.is_empty() {
+            return Err(ParseError::InvalidBasisBladeIndex);
+        }
+        Self::from_vectors(numbers.split('_').map(|number| {
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(ParseError::InvalidBasisVector);
+            }
+            // Only a number too long for a u32 fails to parse, and it is above 18 too.
+            number
+                .parse()
+                .map_err(|_| ParseError::InvalidBasisVectorOutOfRange)
+        }))
+    }
+
+    /// The blade of the given vector numbers, which must be ascending and from 1 to 18.
+    fn from_vectors(
+        vectors: impl Iterator<Item = Result<u32, ParseError>>,
+    ) -> Result<Self, ParseError> {
+        let mut bits = 0;
         let mut last = 0;
-        for c in digits.chars() {
-            let vector = match c.to_digit(10) {
-                Some(0) => return Err(ParseError::InvalidBasisVectorZero),
-                Some(7..) => return Err(ParseError::InvalidBasisVectorOutOfRange),
-                Some(d) => d as u8,
-                None => return Err(ParseError::InvalidBasisVector),
-            };
+        for vector in vectors {
+            let vector = vector?;
+            if vector == 0 {
+                return Err(ParseError::InvalidBasisVectorZero);
+            }
+            if vector > u32::from(MAX_VECTORS) {
+                return Err(ParseError::InvalidBasisVectorOutOfRange);
+            }
             if vector == last {
                 return Err(ParseError::DuplicateBasisVector);
             }
@@ -181,13 +236,24 @@ impl BladeIndex {
 }
 
 impl fmt::Display for BladeIndex {
-    /// Writes `1` for the scalar and `e` followed by the vector numbers otherwise.
+    /// Writes `1` for the scalar and `e` followed by the vector numbers otherwise: one digit per
+    /// vector while every vector is at most 9, and numbers joined by `_` once one is above 9, with
+    /// a leading `_` for a lone vector (`e_12`, since `e12` is e1 ∧ e2).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.0 == 0 {
             return f.write_str("1");
         }
         f.write_str("e")?;
-        for vector in self.vectors() {
+        if !self.has_vector_above(9) {
+            for vector in self.vectors() {
+                write!(f, "{vector}")?;
+            }
+            return Ok(());
+        }
+        for (k, vector) in self.vectors().enumerate() {
+            if k > 0 || self.grade() == 1 {
+                f.write_str("_")?;
+            }
             write!(f, "{vector}")?;
         }
         Ok(())
@@ -197,7 +263,8 @@ impl fmt::Display for BladeIndex {
 impl FromStr for BladeIndex {
     type Err = ParseError;
 
-    /// Reads the [`Display`](fmt::Display) form: `1` or `e` followed by ascending vector numbers.
+    /// Reads the [`Display`](fmt::Display) form: `1`, or `e` followed by ascending vector numbers,
+    /// one digit each or joined by `_`.
     fn from_str(s: &str) -> Result<Self, ParseError> {
         match s {
             "1" => Ok(Self::SCALAR),
@@ -236,7 +303,7 @@ impl BitAnd for BladeIndex {
 impl Not for BladeIndex {
     type Output = Self;
 
-    /// Flips all 8 bits; only useful masked by another index.
+    /// Flips all 32 bits; only useful masked by another index.
     fn not(self) -> Self {
         Self(!self.0)
     }
@@ -244,7 +311,7 @@ impl Not for BladeIndex {
 
 /// Iterator over the set bit positions of a [`BladeIndex`], lowest first.
 #[derive(Debug, Clone)]
-pub(crate) struct Positions(u8);
+pub(crate) struct Positions(u32);
 
 impl Iterator for Positions {
     type Item = u8;
@@ -266,10 +333,13 @@ mod tests {
     #[test]
     fn parses_digits_and_rejects_malformed_blades() {
         assert_eq!(BladeIndex::from_digits("124"), Ok(BladeIndex::E124));
+        assert_eq!(
+            BladeIndex::from_digits("17"),
+            Ok(BladeIndex::new(0b100_0001))
+        );
         let cases = [
             ("", ParseError::InvalidBasisBladeIndex),
             ("102", ParseError::InvalidBasisVectorZero),
-            ("17", ParseError::InvalidBasisVectorOutOfRange),
             ("1x", ParseError::InvalidBasisVector),
             ("11", ParseError::DuplicateBasisVector),
             ("21", ParseError::InvalidBasisVectorOrdering),
@@ -280,18 +350,79 @@ mod tests {
     }
 
     #[test]
-    fn round_trips_through_display() {
-        for bits in 0..64 {
+    fn parses_numbered_blades() {
+        let cases = [
+            ("1_10_18", 1 | 1 << 9 | 1 << 17),
+            ("_12", 1 << 11),
+            ("_1_2", 0b11),
+            // Never written, since every vector is below 10, but read.
+            ("1_2", 0b11),
+            ("9_10", 1 << 8 | 1 << 9),
+        ];
+        for (digits, bits) in cases {
+            assert_eq!(
+                BladeIndex::from_digits(digits),
+                Ok(BladeIndex::new(bits)),
+                "{digits}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_numbered_blades() {
+        let cases = [
+            ("_", ParseError::InvalidBasisBladeIndex),
+            ("1_", ParseError::InvalidBasisVector),
+            ("1__2", ParseError::InvalidBasisVector),
+            ("1_x", ParseError::InvalidBasisVector),
+            ("2_1", ParseError::InvalidBasisVectorOrdering),
+            ("1_1", ParseError::DuplicateBasisVector),
+            ("_0", ParseError::InvalidBasisVectorZero),
+            ("_19", ParseError::InvalidBasisVectorOutOfRange),
+            ("_99999999999", ParseError::InvalidBasisVectorOutOfRange),
+        ];
+        for (digits, err) in cases {
+            assert_eq!(BladeIndex::from_digits(digits), Err(err), "{digits}");
+        }
+    }
+
+    #[test]
+    fn writes_the_numbered_form_only_above_vector_9() {
+        let cases = [
+            (0, "1"),
+            (0b1_1000_0001, "e189"),
+            (1 << 9, "e_10"),
+            (1 << 17, "e_18"),
+            (1 | 1 << 9 | 1 << 17, "e1_10_18"),
+            (1 << 10 | 1 << 11, "e11_12"),
+        ];
+        for (bits, text) in cases {
+            assert_eq!(BladeIndex::new(bits).to_string(), text);
+        }
+    }
+
+    #[test]
+    fn round_trips_every_index_through_display() {
+        for bits in 0..1 << MAX_VECTORS {
             let blade = BladeIndex::new(bits);
             assert_eq!(blade.to_string().parse::<BladeIndex>(), Ok(blade));
         }
     }
 
     #[test]
+    #[should_panic(expected = "blade bitmask must be below 2^18")]
+    fn new_rejects_indices_of_more_than_18_vectors() {
+        let _ = BladeIndex::new(1 << MAX_VECTORS);
+    }
+
+    #[test]
     fn first_vectors_and_vectors_above() {
         assert_eq!(BladeIndex::first_vectors(3), BladeIndex::E123);
         assert_eq!(BladeIndex::first_vectors(8).bits(), 0xFF);
+        assert_eq!(BladeIndex::first_vectors(18).bits(), (1 << 18) - 1);
         assert!(BladeIndex::E14.has_vector_above(3));
         assert!(!BladeIndex::E13.has_vector_above(3));
+        assert!(BladeIndex::new(1 << 17).contains(18));
+        assert!(!BladeIndex::new(1 << 17).contains(19));
     }
 }

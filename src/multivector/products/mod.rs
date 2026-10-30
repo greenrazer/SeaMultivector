@@ -1,7 +1,9 @@
 use super::*;
 
+mod fallible;
 mod geometric_product;
 mod inner_product;
+mod kept;
 mod left_contraction;
 mod outer_product;
 mod regressive_product;

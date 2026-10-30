@@ -6,6 +6,76 @@ All notable changes to this crate are recorded here. The format follows
 
 ## [Unreleased]
 
+The 0.3.0 release: every signature up to 18 dimensions, products that keep only some grades, and
+batch products with one operand shared by every element. Blade sets above 6D are trees of 64-bit
+words, which changes the blade-set traits and a few signatures; values and products of 3D to 6D
+algebras behave as before.
+
+### Added
+
+- Signatures from 7 to 18 dimensions, at compile time (`Signature<P, Q, R>` for every p + q + r up
+  to 18, 1,320 signatures in all, through one generic `Metric` impl) and at runtime
+  (`Dyn7`..`Dyn18`). Their blade sets are `BladeTree<N>`, a tree of 64-bit words with one level
+  per chunk of six basis vectors. Products, sandwiches, duals, complements, grade operations,
+  `exp`, parsing and `Display` work in every dimension.
+- Aliases `Euclid7`..`Euclid18`, `Pga5`..`Pga17`, `Cga4`..`Cga16` and `Qcga` (9, 6, 0).
+- Blade names above e9: `e1_10_18` is e1 e10 e18, and `e_12` the vector e12. `Display` writes
+  this form for blades with a vector above 9.
+- `Grades`, a set of grades 0 to 18, with constants for the grades that reversion, grade
+  involution and Clifford conjugation negate.
+- Kept grades: `product_kept` and `sandwich_kept` on `Multivector`, `Batch` and every `Backend`
+  compute only the blades of the given grades, from plans that leave the others out. An 18D
+  bivector times a bivector keeping grade 2 has 4,896 multiply-adds instead of 23,409.
+- Products by value on every `Backend`: `product_by_value`, `product_by_value_rhs` and
+  `sandwich_by_value`, with `_kept` forms, apply one value to every element of a batch through a
+  matrix summed from the plan once. An 18D rotor applied to vectors keeping grade 1 is an
+  18 × 18 matrix.
+- `Multivector::try_product` and `try_sandwich`, with `_kept` forms, and `PlanError`. A plan may
+  have at most 2²⁴ multiply-adds; these return `PlanError::TooLarge` where the operators panic
+  with the count.
+- `WordSet`, the masks and bit tricks of the 3D to 6D bitsets (`u8` to `u64`), as a trait of its
+  own.
+- GPU:
+  - a staged interpreter, which copies each workgroup's inputs into workgroup memory once,
+    replacing the plan interpreter;
+  - a tree kernel for 7D to 18D plans above the specialization cap, compiled from the
+    signature's 6D leaf plans rather than from the plan;
+  - outputs whose inputs pass the workgroup memory split into partial sums, added by a second
+    pass;
+  - sandwiches above the cap as two tree products, with the reverse folded into the second;
+  - matrix kernels for products by value;
+  - batches kept in ranges of elements, a buffer each, when their planes pass the largest
+    storage binding;
+  - `GpuOptions::max_specialized_entries`, `subgroups`, `workgroup_memory` and
+    `max_binding_size`.
+- Golden values for (18, 0, 0), (17, 1, 0) and (9, 6, 0) from an independent implementation,
+  property tests in five signatures from 15 to 18 dimensions, `benches/high_dimensions.rs`, and
+  18D rows in `examples/gpu_bench.rs` (`--18d`) and `BENCHMARKS.md`.
+- `ARCHITECTURE.md` explains the tree of bitsets and the GPU kernels.
+
+### Changed
+
+- `BladeIndex` holds a `u32`: `BladeIndex::new` takes one and `bits` returns one.
+- `BladeSet` is the interface every multivector needs (membership, slots, iteration, set
+  operations, and `select` and `has_any` by `Grades`), and its methods take `&self`. The masks and
+  bit tricks moved to `WordSet`. Both traits are sealed, and `BladeSet` is implemented by `u8` to
+  `u64` and `BladeTree<N>`.
+- `Multivector::blades`, `Batch::blades` and `GpuBatch::blades` return a reference, since a tree
+  is not `Copy`, and `Kind::admits` takes one.
+- `Iter` and `IterMut` are built on the blade set's own iterator, `BladeSet::Blades`.
+- Parsing a blade with a vector from 7 to 18 in a smaller algebra reports
+  `InvalidBasisBladeForAlgebra`; `InvalidBasisVectorOutOfRange` now means a vector above 18.
+- `Backend` requires `product_kept`, `sandwich_kept`, `product_by_value_kept`,
+  `product_by_value_rhs_kept` and `sandwich_by_value_kept`, since a default method could not
+  select the grades of an opaque buffer; `product` and `sandwich` are now provided through them.
+  Implementations outside the crate must add the five methods.
+- `GpuOptions` has new fields, so struct literals need `..GpuOptions::default()`.
+- `GpuBackend` writes a shader of its own only for plans of up to `max_specialized_entries`
+  (4,096) multiply-adds; larger plans run on the staged interpreter, or in 7D to 18D on the tree
+  kernel. Generated sums are cut into statements of 64 terms, which naga needs for long sums.
+
+## [0.2.0]
+
 The 0.2.0 release: one generic engine instead of six copies of the operator surface, cached
 product plans, and an API that names every type it uses. Code written against 0.1 keeps compiling
 through deprecated aliases, except where noted under "Removed" and "Changed".

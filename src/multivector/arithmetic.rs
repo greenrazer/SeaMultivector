@@ -12,16 +12,16 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
             }
             return;
         }
-        let blades = self.blades | rhs.blades;
+        let blades = self.blades.union(&rhs.blades);
         let mut coefficients = Coefficients::from_elem(T::zero(), blades.count_ones() as usize);
         let (lhs, rhs_coefficients) = (self.coefficients.as_slice(), rhs.coefficients.as_slice());
         let (mut lhs_slot, mut rhs_slot) = (0, 0);
         for (index, c) in blades.iter().zip(coefficients.iter_mut()) {
-            if self.blades.has(index) {
+            if self.blades.has_in_algebra(index) {
                 *c = lhs[lhs_slot];
                 lhs_slot += 1;
             }
-            if rhs.blades.has(index) {
+            if rhs.blades.has_in_algebra(index) {
                 op(c, rhs_coefficients[rhs_slot]);
                 rhs_slot += 1;
             }
@@ -35,7 +35,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
         let slot = self.blades.count_below(index) as usize;
         if !self.blades.has(index) {
             self.coefficients.insert(slot, T::zero());
-            self.blades |= M::Bits::from_index(index);
+            self.blades = self.blades.union(&M::Bits::from_index(index));
         }
         self.coefficients[slot] += value;
     }

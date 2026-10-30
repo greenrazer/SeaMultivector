@@ -28,6 +28,25 @@ pub(crate) const GRADE: [u64; 7] = [
     0x8000_0000_0000_0000,
 ];
 
+/// `GRADE_SETS[s]` holds the blades whose grade is in s, a set of grades 0 to 6 with bit g for
+/// grade g. It is the mask a set of grades selects in 6D, and in each leaf of a blade tree once
+/// the grade of the leaf's ancestors is taken off the set.
+pub(crate) const GRADE_SETS: [u64; 128] = {
+    let mut out = [0; 128];
+    let mut s = 0;
+    while s < 128 {
+        let mut g = 0;
+        while g < 7 {
+            if s >> g & 1 == 1 {
+                out[s] |= GRADE[g];
+            }
+            g += 1;
+        }
+        s += 1;
+    }
+    out
+};
+
 /// `CONTAINS[k]` holds the blades that contain basis vector e(k) for k in 1..=6: bit k - 1 of
 /// the index is set, so the pattern is runs of 2^(k-1) zeros and ones. `CONTAINS[0]` is every
 /// blade.
@@ -116,6 +135,26 @@ pub(crate) const fn dual_signs(dim: u8) -> u64 {
     signs_by_output(dim, Signs::Dual)
 }
 
+/// One sign table for each chunk width from 0 to 6, for the levels of a blade tree.
+const fn by_width(signs: Signs) -> [u64; 7] {
+    let mut out = [0; 7];
+    let mut width = 0;
+    while width < 7 {
+        out[width] = signs_by_output(width as u8, signs);
+        width += 1;
+    }
+    out
+}
+
+/// [`right_complement_signs`] for each chunk width.
+pub(crate) const RIGHT_COMPLEMENT_BY_WIDTH: [u64; 7] = by_width(Signs::RightComplement);
+
+/// [`left_complement_signs`] for each chunk width.
+pub(crate) const LEFT_COMPLEMENT_BY_WIDTH: [u64; 7] = by_width(Signs::LeftComplement);
+
+/// [`dual_signs`] for each chunk width.
+pub(crate) const DUAL_BY_WIDTH: [u64; 7] = by_width(Signs::Dual);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +176,15 @@ mod tests {
         for (g, mask) in GRADE.iter().enumerate() {
             assert_eq!(*mask, grade_mask(|h| h == g as u32), "grade {g}");
         }
+    }
+
+    #[test]
+    fn grade_set_masks_match_their_definitions() {
+        for (s, mask) in GRADE_SETS.iter().enumerate() {
+            assert_eq!(*mask, grade_mask(|g| s >> g & 1 == 1), "grades {s:#b}");
+        }
+        assert_eq!(GRADE_SETS[0b1100_1100 & 0x7F], REVERSE_SIGNS);
+        assert_eq!(GRADE_SETS[0b0110_0110 & 0x7F], CONJUGATE_SIGNS);
     }
 
     #[test]

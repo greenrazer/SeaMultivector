@@ -154,8 +154,8 @@ impl<T: Coefficient> Motor<T, Pga3> {
     pub fn log(&self) -> Self {
         let s = self.scalar();
         let bivector = self.grade(2);
-        let euclidean_mask = <u16 as BladeSet>::GRADE[2] & <u16 as BladeSet>::EXCLUDES[4];
-        let euclidean = self.as_multivector().masked(euclidean_mask);
+        let euclidean_mask = <u16 as WordSet>::GRADE[2] & <u16 as WordSet>::EXCLUDES[4];
+        let euclidean = self.as_multivector().masked(&euclidean_mask);
         let norm_squared = euclidean
             .coefficients()
             .iter()

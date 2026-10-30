@@ -7,9 +7,10 @@ use crate::error::ParseError;
 impl<T: Coefficient, M: Metric> FromStr for Multivector<T, M> {
     type Err = ParseError;
 
-    /// Reads `[p,q,r>] term (+|- term)*`, where a term is a number, `e` followed by ascending
-    /// basis vector numbers, or a number directly followed by such a blade: `2`, `-e13`,
-    /// `+ 0.5e124`. An empty right-hand side is zero.
+    /// Reads `[p,q,r>] term (+|- term)*`, where a term is a number, a blade (`e` followed by
+    /// ascending basis vector numbers, as [`BladeIndex`] writes them), or a number directly
+    /// followed by a blade: `2`, `-e13`, `+ 0.5e124`, `3e1_10_18`. An empty right-hand side is
+    /// zero.
     ///
     /// The `p,q,r>` prefix is required for [`Dynamic`](crate::Dynamic) metrics and optional for
     /// [`Signature`](crate::Signature) metrics. Numbers have no exponent notation, because `1e5`
@@ -26,24 +27,42 @@ impl<T: Coefficient, M: Metric> FromStr for Multivector<T, M> {
         };
         let metric = M::from_prefix(prefix)?;
 
-        let mut dense = [T::zero(); 64];
-        let mut stored = M::Bits::EMPTY;
+        let mut indices: SmallVec<[BladeIndex; 16]> = SmallVec::new();
+        let mut coefficients = Coefficients::new();
+        let mut ascending = true;
         parse_terms(body, offset, |index, value| {
-            if u32::from(index.bits()) >= M::Bits::BLADES {
+            if index.bits() >= M::Bits::BLADES {
                 return Err(ParseError::InvalidBasisBladeForAlgebra);
             }
-            if stored.has(index) {
-                return Err(ParseError::DuplicateBasisBlade);
+            // Written values list their blades in ascending order, so while they do, only a
+            // term below the last one can repeat a blade.
+            if let Some(&last) = indices.last()
+                && (index <= last || !ascending)
+            {
+                if indices.contains(&index) {
+                    return Err(ParseError::DuplicateBasisBlade);
+                }
+                ascending = false;
             }
-            stored |= M::Bits::from_index(index);
-            dense[index.bits() as usize] = value;
+            indices.push(index);
+            coefficients.push(value);
             Ok(())
         })?;
-        let coefficients = stored
-            .iter()
-            .map(|index| dense[index.bits() as usize])
-            .collect();
-        Ok(Self::from_raw(metric, stored, coefficients))
+        if !ascending {
+            let mut terms: SmallVec<[(BladeIndex, T); 16]> = indices
+                .iter()
+                .copied()
+                .zip(coefficients.iter().copied())
+                .collect();
+            terms.sort_unstable_by_key(|(index, _)| *index);
+            indices = terms.iter().map(|(index, _)| *index).collect();
+            coefficients = terms.into_iter().map(|(_, value)| value).collect();
+        }
+        Ok(Self::from_raw(
+            metric,
+            M::Bits::from_sorted(indices),
+            coefficients,
+        ))
     }
 }
 
@@ -88,7 +107,7 @@ fn parse_terms<T: Coefficient>(
         let index = if i < bytes.len() && bytes[i] == b'e' {
             let digits_start = i + 1;
             i = digits_start;
-            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
             BladeIndex::from_digits(&body[digits_start..i])?
@@ -116,7 +135,7 @@ mod tests {
     use super::*;
     use crate::metric::{Dyn3, Pga3};
 
-    fn terms(body: &str) -> Result<Vec<(u8, f64)>, ParseError> {
+    fn terms(body: &str) -> Result<Vec<(u32, f64)>, ParseError> {
         let mut out = Vec::new();
         parse_terms(body, 0, |index, value| {
             out.push((index.bits(), value));
@@ -137,6 +156,10 @@ mod tests {
         assert_eq!(terms("+.5e123"), Ok(vec![(7, 0.5)]));
         // `1e5` is 1 times e5, not scientific notation.
         assert_eq!(terms("1e5"), Ok(vec![(16, 1.0)]));
+        assert_eq!(
+            terms("2e1_10_18 - e_12"),
+            Ok(vec![(1 | 1 << 9 | 1 << 17, 2.0), (1 << 11, -1.0)])
+        );
     }
 
     #[test]
@@ -164,6 +187,18 @@ mod tests {
         assert_eq!(
             "3>e1 + e1".parse::<Multivector<f64, Dyn3>>(),
             Err(ParseError::DuplicateBasisBlade)
+        );
+        assert_eq!(
+            "3>e12 + e1 + e12".parse::<Multivector<f64, Dyn3>>(),
+            Err(ParseError::DuplicateBasisBlade)
+        );
+        // Blades in any order are stored in index order.
+        assert_eq!(
+            "3>e12 + 2e1"
+                .parse::<Multivector<f64, Dyn3>>()
+                .unwrap()
+                .to_string(),
+            "3,0,0>2e1 + e12"
         );
         assert_eq!(
             "e1".parse::<Multivector<f64, Dyn3>>(),

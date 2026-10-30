@@ -1,9 +1,12 @@
 //! The multivector type: a bitset of the stored blades plus their packed coefficients.
 
-use crate::blade::{BladeIndex, BladeSet};
+use smallvec::SmallVec;
+
+use crate::blade::sealed::Sealed;
+use crate::blade::{BladeIndex, BladeSet, Grades};
 use crate::coefficient::{Coefficient, constant};
 use crate::error::BladeError;
-use crate::metric::{Metric, ProductConstants};
+use crate::metric::{Metric, signature};
 use crate::plan::{Coefficients, Op, with_product_plan};
 
 mod arithmetic;
@@ -74,12 +77,16 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// assert_eq!(zero.to_string(), "1,3,0>");
     /// ```
     pub fn zero(metric: M) -> Self {
-        Self::from_raw(metric, M::Bits::EMPTY, Coefficients::new())
+        Self::from_raw(metric, M::Bits::default(), Coefficients::new())
     }
 
     /// The scalar `value`.
     pub fn from_scalar(metric: M, value: T) -> Self {
-        Self::from_raw(metric, M::Bits::SCALAR, Coefficients::from_slice(&[value]))
+        Self::from_raw(
+            metric,
+            M::Bits::scalar(),
+            Coefficients::from_slice(&[value]),
+        )
     }
 
     /// The basis blade `index` with coefficient 1.
@@ -101,7 +108,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// ```
     pub fn basis(metric: M, index: BladeIndex) -> Self {
         assert!(
-            u32::from(index.bits()) < M::Bits::BLADES,
+            index.bits() < M::Bits::BLADES,
             "blade {index} is outside the algebra"
         );
         Self::from_raw(
@@ -136,20 +143,29 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
         metric: M,
         blades: impl IntoIterator<Item = (BladeIndex, T)>,
     ) -> Result<Self, BladeError> {
-        let mut dense = [T::zero(); 64];
-        let mut stored = M::Bits::EMPTY;
+        let mut pairs: SmallVec<[(BladeIndex, T); 16]> = SmallVec::new();
         for (index, value) in blades {
-            if u32::from(index.bits()) >= M::Bits::BLADES {
+            if index.bits() >= M::Bits::BLADES {
                 return Err(BladeError::OutOfRange { index });
             }
-            stored |= M::Bits::from_index(index);
-            dense[index.bits() as usize] += value;
+            pairs.push((index, value));
         }
-        let coefficients = stored
-            .iter()
-            .map(|index| dense[index.bits() as usize])
-            .collect();
-        Ok(Self::from_raw(metric, stored, coefficients))
+        // A stable sort keeps a repeated blade's values in the order they were given.
+        pairs.sort_by_key(|(index, _)| *index);
+        let mut indices: SmallVec<[BladeIndex; 16]> = SmallVec::new();
+        let mut coefficients = Coefficients::new();
+        for (index, value) in pairs {
+            if indices.last() != Some(&index) {
+                indices.push(index);
+                coefficients.push(T::zero());
+            }
+            *coefficients.last_mut().expect("a coefficient per index") += value;
+        }
+        Ok(Self::from_raw(
+            metric,
+            M::Bits::from_sorted(indices),
+            coefficients,
+        ))
     }
 
     /// The value with the given stored blades and their coefficients in blade-index order.
@@ -197,8 +213,8 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 
     /// The set of stored blades.
     #[inline]
-    pub fn blades(&self) -> M::Bits {
-        self.blades
+    pub fn blades(&self) -> &M::Bits {
+        &self.blades
     }
 
     /// The coefficients of the stored blades, in blade-index order.
@@ -258,7 +274,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     ///
     /// # Panics
     ///
-    /// Panics if `k` is above 6.
+    /// Panics if `k` is above the algebra's dimension.
     ///
     /// # Examples
     ///
@@ -269,17 +285,46 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// assert_eq!(a.grade(2).to_string(), "3,0,0>3e12 - e23");
     /// ```
     pub fn grade(&self, k: u32) -> Self {
-        self.masked(M::Bits::GRADE[k as usize])
+        assert!(
+            k <= u32::from(M::Bits::DIM),
+            "grade {k} is above the algebra's dimension"
+        );
+        self.selected(Grades::only(k))
+    }
+
+    /// The stored blades whose grade is in `grades`, with their coefficients.
+    pub(crate) fn selected(&self, grades: Grades) -> Self {
+        self.restricted(self.blades.select(grades))
     }
 
     /// The stored blades that are in `mask`, with their coefficients.
-    pub(crate) fn masked(&self, mask: M::Bits) -> Self {
+    pub(crate) fn masked(&self, mask: &M::Bits) -> Self {
+        self.restricted(self.blades.intersection(mask))
+    }
+
+    /// The value restricted to `kept`, a subset of its stored blades.
+    fn restricted(&self, kept: M::Bits) -> Self {
         let coefficients = self
             .iter()
-            .filter(|(index, _)| mask.has(*index))
+            .filter(|(index, _)| kept.has_in_algebra(*index))
             .map(|(_, c)| *c)
             .collect();
-        Self::from_raw(self.metric, self.blades & mask, coefficients)
+        Self::from_raw(self.metric, kept, coefficients)
+    }
+
+    /// Keeps the stored blades whose coefficient passes `keep`.
+    fn retain(&mut self, keep: impl Fn(T) -> bool) {
+        if self.coefficients.iter().all(|c| keep(*c)) {
+            return;
+        }
+        self.blades = M::Bits::from_sorted(
+            self.blades
+                .iter()
+                .zip(&self.coefficients)
+                .filter(|(_, c)| keep(**c))
+                .map(|(index, _)| index),
+        );
+        self.coefficients.retain(|c| keep(*c));
     }
 
     /// Drops the stored blades whose coefficient is zero.
@@ -295,26 +340,12 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// assert_eq!(a, Multivector::from(1.0));
     /// ```
     pub fn remove_zeros(&mut self) {
-        let mut blades = self.blades;
-        for (index, c) in self.blades.iter().zip(&self.coefficients) {
-            if c.is_zero() {
-                blades ^= M::Bits::from_index(index);
-            }
-        }
-        self.blades = blades;
-        self.coefficients.retain(|c| !c.is_zero());
+        self.retain(|c| !c.is_zero());
     }
 
     /// Drops the stored blades whose coefficient is smaller than `epsilon` in magnitude.
     pub fn remove_approx_zeros(&mut self, epsilon: T) {
-        let mut blades = self.blades;
-        for (index, c) in self.blades.iter().zip(&self.coefficients) {
-            if c.abs() < epsilon {
-                blades ^= M::Bits::from_index(index);
-            }
-        }
-        self.blades = blades;
-        self.coefficients.retain(|c| c.abs() >= epsilon);
+        self.retain(|c| c.abs() >= epsilon);
     }
 
     /// Rounds every coefficient to `decimals` decimal places.
@@ -351,44 +382,44 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[inline]
     pub(crate) fn planned_product(&self, op: Op, rhs: &Self) -> Self {
         self.assert_same_metric(rhs);
-        with_product_plan(op, &self.metric, self.blades, rhs.blades, |plan| {
-            Self::from_raw(
-                self.metric,
-                plan.output(),
-                plan.run(&self.coefficients, &rhs.coefficients),
-            )
-        })
+        with_product_plan(
+            op,
+            Grades::ALL,
+            &self.metric,
+            &self.blades,
+            &rhs.blades,
+            |plan| {
+                Self::from_raw(
+                    self.metric,
+                    plan.output().clone(),
+                    plan.run(&self.coefficients, &rhs.coefficients),
+                )
+            },
+        )
     }
 
+    /// The metric's signature `[p, q, r]`.
     #[inline]
-    pub(crate) fn constants(&self) -> ProductConstants {
-        ProductConstants::of(&self.metric)
+    pub(crate) fn signature(&self) -> [u8; 3] {
+        signature(&self.metric)
     }
 
     /// Whether the value is a scalar: only the scalar blade, or other blades that are all zero.
     pub(crate) fn is_scalar(&self) -> bool {
-        if self.blades == M::Bits::SCALAR {
-            true
-        } else if self.blades.has(BladeIndex::SCALAR) {
-            self.coefficients[1..].iter().all(|c| c.is_zero())
-        } else {
-            false
-        }
+        self.blades.has(BladeIndex::SCALAR) && self.coefficients[1..].iter().all(|c| c.is_zero())
     }
 
-    /// Negates the stored blades that are in `mask`.
-    pub(crate) fn negate_blades(&mut self, mask: M::Bits) {
-        let coefficients = self.coefficients.as_mut_slice();
-        for index in (self.blades & mask).iter() {
-            let slot = self.blades.count_below(index) as usize;
-            coefficients[slot] = -coefficients[slot];
-        }
+    /// Negates the stored blades whose grade is in `grades`.
+    #[inline]
+    pub(crate) fn negate_grades(&mut self, grades: Grades) {
+        self.blades.negate_grades(&mut self.coefficients, grades);
     }
 
-    /// A copy with the stored blades in `mask` negated.
-    pub(crate) fn negated_blades(&self, mask: M::Bits) -> Self {
+    /// A copy with the stored blades whose grade is in `grades` negated.
+    #[inline]
+    pub(crate) fn negated_grades(&self, grades: Grades) -> Self {
         let mut out = self.clone();
-        out.negate_blades(mask);
+        out.negate_grades(grades);
         out
     }
 }
@@ -398,7 +429,7 @@ impl<T: Coefficient, M: Metric> Clone for Multivector<T, M> {
     fn clone(&self) -> Self {
         Self::from_raw(
             self.metric,
-            self.blades,
+            self.blades.clone(),
             Coefficients::from_slice(&self.coefficients),
         )
     }

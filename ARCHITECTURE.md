@@ -11,6 +11,7 @@ How Seagrass works inside. The [readme](readme.md) covers using the library; thi
 * [One table of masks for every dimension](#one-table-of-masks-for-every-dimension)
 * [Unary operations are word-sized](#unary-operations-are-word-sized)
 * [Sandwiches and matrices](#sandwiches-and-matrices)
+* [Beyond six dimensions: a tree of bitsets](#beyond-six-dimensions-a-tree-of-bitsets)
 * [Batches and backends](#batches-and-backends)
 
 ## Blades are bit patterns
@@ -130,10 +131,44 @@ Every grade, sign, and "contains eₖ" mask is a single `u64` written for 6D. A 
 * The sandwich M x M̃ never builds M̃. In the second product, each blade z of M x pairs with z ⊕ o in M. Multiplying the reversion sign mask by o with the same swap moves the reverse sign of z ⊕ o onto position z, so one XOR folds M̃'s signs into the pair's sign mask.
 * A motor's matrix and its inverse come from one expression. Reversing a motor negates its bivector coefficients and keeps its scalar and e1234 coefficients. Each matrix entry is a sum of terms that keep their sign under reversal (constants and products of two bivector coefficients) and terms that flip it (a scalar or e1234 coefficient times a bivector coefficient). Grouping the first kind as A and the second as B gives M = A + B, and because a unit motor's inverse is its reverse, M⁻¹ = A − B.
 
+## Beyond six dimensions: a tree of bitsets
+
+A 6D blade set is one 64-bit word. An 18D algebra has 2¹⁸ = 262,144 blades, so from 7 to 18 dimensions a set is a tree of such words, `BladeTree<N>`. The basis vectors are cut into chunks of six: e1 to e6 are the leaves, e7 to e12 the level above, and e13 to e18 the top. A blade's index splits the same way, six bits per chunk.
+
+```text
+18D: the low 6 bits of an index pick a bit in a leaf, the next 6 a bit in a middle word,
+the top 6 a bit in the top word
+
+top word      bit z set: some stored blade's e13–e18 part is z
+middle words  one per set top bit: the e7–e12 parts stored under it
+leaf words    one per set middle bit: the e1–e6 parts, a 6D bitset
+```
+
+The tree keeps only its non-empty words, in index order, with each leaf's offset into the coefficients, so a sparse 18D value costs a few words more than its coefficients, and every operation on a 6D word still works on each leaf.
+
+Products split over the chunks. Write a blade as its parts in each chunk, x = x₀ x₁ x₂ with x₀ in the leaf chunk. In the product of x and y, moving y's lower parts past x's higher ones swaps vectors, and each swap is a sign that depends only on the parts' grades, so
+
+```text
+(x₀ x₁) (y₀ y₁) = (-1)^(grade(x₁) grade(y₀)) (x₀ y₀) (x₁ y₁)
+```
+
+and each chunk part multiplies in its own six-vector algebra, whose signature is the slice of (p, q, r) the chunk covers. The planner walks the levels from the top with the word tricks above: at each level, the output chunk blades of a pair of words and the pairs that land on each come from the same masks and shifts as in 6D. A part of odd grade on the left negates the odd blades of the right operand below it, which is a grade involution passed down the walk, and at the leaves the cached 6D plan of the two leaf words finishes each pair. A first pass collects these leaf-pair tasks, which give the output tree and the number of multiply-adds before any is copied; a second pass copies each task's 6D entries into the flat plan. The walk visits only nodes where both trees hold blades, so an 18D vector times a vector plans in about 20 µs.
+
+* Grade masks become one mask per leaf: a leaf under upper parts of grade G holds blades of grade G + g, so the leaf mask for a set of grades is the 6D mask of that set shifted down by G.
+* The dual reverses the tree, leaf order and the bits in each leaf, and the complement signs per leaf come from the chunk grades in the same way.
+* A plan lists every multiply-add, so the planner refuses plans of more than 2²⁴ entries (`PlanError::TooLarge`). An 18D trivector times a trivector has 665,856 per element; a dense value of 65 full leaves times itself has 17 million.
+* Products that keep only some grades (`product_kept`) prune the walk: an output chunk blade of grade G passes the kept grades, shifted down by G, to the levels below, a node with none left is skipped, and each leaf plan keeps only its leaf blades of the remaining grades. An 18D bivector times a bivector keeping grade 2 has 4,896 entries and 153 outputs instead of 23,409 and 3,214.
+* With one operand fixed for a whole batch, a product is a linear map of the other: summing the plan with the fixed value gives a matrix, one nonzero per plan entry for a product and the summed terms for a sandwich. An 18D rotor applied to vectors keeping grade 1 is an 18 × 18 matrix where its plan has 7,974 terms.
+
 ## Batches and backends
 
 A `Batch` holds many values that store the same blades, kept as one array per blade ("structure of arrays"): the coefficient of blade slot k of element i sits at index `k * len + i`. An elementwise product looks up its plan once for the whole batch and runs it over the arrays, so there is no per-element plan lookup. Values that store fewer blades are padded with zeros.
 
 * `CpuBackend` runs the plan in blocks of 256 elements, small enough that a block of every array stays in the CPU cache. With the `rayon` feature and `CpuBackend::parallel()`, the elements are split into a few chunks per core, each a whole number of blocks. Every element sums its pairs in plan order, as the single-value product does, so the results agree with single-value products bit for bit.
 * `SimdBackend` runs the same plans with explicit SIMD instructions for `f32` and `f64`, on the widest instruction set that fearless_simd finds at run time. It takes elements a group of SIMD vectors at a time (8 vectors for products, 4 for sandwiches), keeps each output coefficient's sums for the group in registers, and sums each output's negative pairs before its positive ones so that no pair branches on its sign. Fused multiply-adds and that summation order change the last bits, so results agree with `CpuBackend` to within rounding. Other coefficient types run the `CpuBackend` loops.
-* `GpuBackend` keeps batches in device memory and queues products into one command encoder. Only `download` and `finish` submit and wait, so a chain of products never leaves the GPU. Every element is one GPU thread. By default (`ShaderMode::Specialized`) each plan becomes its own WGSL shader with every multiply-add written out, compiled the first time a pair of structures is seen and then cached. `ShaderMode::Interpreted` uses one shader that reads the plan from a buffer, which never compiles anything new but runs several times slower. Batches smaller than `GpuOptions::min_batch` (20,000 elements by default) stay on the CPU, where launching a dispatch would cost more than the work.
+* `GpuBackend` keeps batches in device memory and queues products into one command encoder. Only `download` and `finish` submit and wait, so a chain of products never leaves the GPU. Batches smaller than `GpuOptions::min_batch` (20,000 elements by default) stay on the CPU, where launching a dispatch would cost more than the work. A plan runs on one of three kernels.
+  * Up to `GpuOptions::max_specialized_entries` (4,096) multiply-adds, by default (`ShaderMode::Specialized`), a plan becomes its own WGSL shader with every multiply-add written out, one thread per element, compiled the first time a pair of structures is seen and then cached.
+  * The staged interpreter runs any plan from a buffer. A workgroup takes 32 elements, copies the input planes its outputs read into workgroup memory once, and its 8 rows of 32 threads sum their outputs from there. When a plan's inputs do not fit the workgroup memory, its outputs are cut into groups that do, one group per workgroup; an output whose inputs alone do not fit is cut into pieces that write partial sums, which a second pass adds. `ShaderMode::Interpreted` runs every plan this way and never compiles a shader per plan.
+  * Above the cap, 7D to 18D plans run on the tree kernel. It compiles a signature's distinct 6D leaf plans, a few dozen for low-grade 18D products, instead of the plan, and reads each output leaf's leaf-pair tasks, one word each, with the inputs staged as above. When a product needs a leaf plan the shader lacks, the shader is rebuilt with every leaf plan seen so far, so later products of other shapes often need no new shader. Sandwiches above the cap run as two tree products, with the reverse folded into the second.
+
+  Products by value run the matrix: a shader of its own for small matrices, reading the coefficients from a buffer, or the staged interpreter. A batch whose planes would pass the adapter's largest storage binding is kept in ranges of elements, a buffer each, and every product runs one dispatch per range.

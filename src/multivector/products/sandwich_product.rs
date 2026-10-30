@@ -13,16 +13,18 @@ impl<T: Coefficient, M: Metric> SandwichProduct for Multivector<T, M> {
     ///
     /// # Panics
     ///
-    /// Panics if the operands have different runtime metrics.
+    /// Panics if the operands have different runtime metrics, or with the entry count if one of
+    /// the sandwich's product plans would pass the entry cap.
     fn sandwich_product(&self, x: &Self) -> Self {
         self.assert_same_metric(x);
-        let mut out = with_sandwich_plan(&self.metric, self.blades, x.blades, |plan| {
-            Self::from_raw(
-                self.metric,
-                plan.output(),
-                plan.run(&self.coefficients, &x.coefficients),
-            )
-        });
+        let mut out =
+            with_sandwich_plan(Grades::ALL, &self.metric, &self.blades, &x.blades, |plan| {
+                Self::from_raw(
+                    self.metric,
+                    plan.output().clone(),
+                    plan.run(&self.coefficients, &x.coefficients),
+                )
+            });
         if out.coefficients.iter().any(|c| c.is_zero()) {
             out.remove_zeros();
         }

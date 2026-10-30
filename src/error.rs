@@ -205,3 +205,46 @@ impl fmt::Display for BladeError {
 }
 
 impl Error for BladeError {}
+
+/// Why a product could not be planned.
+///
+/// A plan lists every multiply-add of a product, and dense operands in high dimensions have
+/// billions. Planning such a product would take minutes and gigabytes, so the planner refuses
+/// products whose plan would pass a cap of 2²⁴ entries (128 MiB of plan). Operators panic with
+/// this error's message; [`Multivector::try_product`](crate::Multivector::try_product) and
+/// [`Multivector::try_sandwich`](crate::Multivector::try_sandwich) return it.
+///
+/// # Examples
+///
+/// ```
+/// use seagrass_math::PlanError;
+///
+/// let err = PlanError::TooLarge { entries: 1 << 25, cap: 1 << 24 };
+/// assert_eq!(
+///     err.to_string(),
+///     "the product needs 33554432 plan entries, more than the cap of 16777216"
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanError {
+    /// The plan would have more multiply-adds than the cap.
+    TooLarge {
+        /// The multiply-adds counted before giving up: the plan's size, or more than the cap.
+        entries: usize,
+        /// The most entries a plan may have.
+        cap: usize,
+    },
+}
+
+impl fmt::Display for PlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge { entries, cap } => write!(
+                f,
+                "the product needs {entries} plan entries, more than the cap of {cap}"
+            ),
+        }
+    }
+}
+
+impl Error for PlanError {}

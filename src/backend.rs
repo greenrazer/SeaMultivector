@@ -2,8 +2,10 @@
 //! or on a GPU with the `gpu` feature.
 
 use crate::batch::{Batch, Product};
+use crate::blade::Grades;
 use crate::coefficient::Coefficient;
 use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 #[cfg(feature = "gpu")]
 mod gpu;
@@ -59,6 +61,22 @@ pub trait Backend<T: Coefficient> {
         op: Product,
         lhs: &Self::Buffer<M>,
         rhs: &Self::Buffer<M>,
+    ) -> Self::Buffer<M> {
+        self.product_kept(op, lhs, rhs, Grades::ALL)
+    }
+
+    /// The elementwise product `op(lhs[i], rhs[i])`, keeping only the blades whose grade is in
+    /// `grades`. The plan leaves out the others, so they are neither computed nor stored.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffers differ in length or runtime metric.
+    fn product_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Self::Buffer<M>,
+        rhs: &Self::Buffer<M>,
+        grades: Grades,
     ) -> Self::Buffer<M>;
 
     /// The elementwise sandwich `versors[i] * operands[i] * reverse(versors[i])`.
@@ -70,6 +88,109 @@ pub trait Backend<T: Coefficient> {
         &self,
         versors: &Self::Buffer<M>,
         operands: &Self::Buffer<M>,
+    ) -> Self::Buffer<M> {
+        self.sandwich_kept(versors, operands, Grades::ALL)
+    }
+
+    /// The elementwise sandwich, keeping only the blades whose grade is in `grades`, such as
+    /// grade 1 for rotors applied to vectors.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the buffers differ in length or runtime metric.
+    fn sandwich_kept<M: Metric>(
+        &self,
+        versors: &Self::Buffer<M>,
+        operands: &Self::Buffer<M>,
+        grades: Grades,
+    ) -> Self::Buffer<M>;
+
+    /// The elementwise product `op(value, rhs[i])` of one value with every element.
+    ///
+    /// With one operand fixed, a product is a linear map of the other: the plan is summed with
+    /// `value` once into a matrix, one nonzero per plan entry, that every element multiplies, so
+    /// only `rhs` is read per element.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` and `rhs` differ in runtime metric.
+    fn product_by_value<M: Metric>(
+        &self,
+        op: Product,
+        value: &Multivector<T, M>,
+        rhs: &Self::Buffer<M>,
+    ) -> Self::Buffer<M> {
+        self.product_by_value_kept(op, value, rhs, Grades::ALL)
+    }
+
+    /// [`product_by_value`](Backend::product_by_value), keeping only the blades whose grade is
+    /// in `grades`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` and `rhs` differ in runtime metric.
+    fn product_by_value_kept<M: Metric>(
+        &self,
+        op: Product,
+        value: &Multivector<T, M>,
+        rhs: &Self::Buffer<M>,
+        grades: Grades,
+    ) -> Self::Buffer<M>;
+
+    /// The elementwise product `op(lhs[i], value)`, the mirror of
+    /// [`product_by_value`](Backend::product_by_value).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lhs` and `value` differ in runtime metric.
+    fn product_by_value_rhs<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Self::Buffer<M>,
+        value: &Multivector<T, M>,
+    ) -> Self::Buffer<M> {
+        self.product_by_value_rhs_kept(op, lhs, value, Grades::ALL)
+    }
+
+    /// [`product_by_value_rhs`](Backend::product_by_value_rhs), keeping only the blades whose
+    /// grade is in `grades`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lhs` and `value` differ in runtime metric.
+    fn product_by_value_rhs_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Self::Buffer<M>,
+        value: &Multivector<T, M>,
+        grades: Grades,
+    ) -> Self::Buffer<M>;
+
+    /// The elementwise sandwich `versor * operands[i] * reverse(versor)` with one versor: the
+    /// sandwich's terms summed with the versor into a matrix that every element multiplies.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `versor` and `operands` differ in runtime metric.
+    fn sandwich_by_value<M: Metric>(
+        &self,
+        versor: &Multivector<T, M>,
+        operands: &Self::Buffer<M>,
+    ) -> Self::Buffer<M> {
+        self.sandwich_by_value_kept(versor, operands, Grades::ALL)
+    }
+
+    /// [`sandwich_by_value`](Backend::sandwich_by_value), keeping only the blades whose grade
+    /// is in `grades`. A rotor applied to 18D vectors keeping grade 1 is an 18 × 18 matrix.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `versor` and `operands` differ in runtime metric.
+    fn sandwich_by_value_kept<M: Metric>(
+        &self,
+        versor: &Multivector<T, M>,
+        operands: &Self::Buffer<M>,
+        grades: Grades,
     ) -> Self::Buffer<M>;
 
     /// Like [`product`](Backend::product), writing into `out` and reusing its storage when it
@@ -140,12 +261,52 @@ impl<T: Coefficient> Backend<T> for CpuBackend {
         buffer.clone()
     }
 
-    fn product<M: Metric>(&self, op: Product, lhs: &Batch<T, M>, rhs: &Batch<T, M>) -> Batch<T, M> {
-        lhs.product_with(op, rhs, self.parallel)
+    fn product_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Batch<T, M>,
+        rhs: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        lhs.product_with(op, grades, rhs, self.parallel)
     }
 
-    fn sandwich<M: Metric>(&self, versors: &Batch<T, M>, operands: &Batch<T, M>) -> Batch<T, M> {
-        versors.sandwich_with(operands, self.parallel)
+    fn sandwich_kept<M: Metric>(
+        &self,
+        versors: &Batch<T, M>,
+        operands: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        versors.sandwich_with(grades, operands, self.parallel)
+    }
+
+    fn product_by_value_kept<M: Metric>(
+        &self,
+        op: Product,
+        value: &Multivector<T, M>,
+        rhs: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::product_by_value(op, grades, value, rhs, self.parallel)
+    }
+
+    fn product_by_value_rhs_kept<M: Metric>(
+        &self,
+        op: Product,
+        lhs: &Batch<T, M>,
+        value: &Multivector<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::product_by_value_rhs(op, grades, lhs, value, self.parallel)
+    }
+
+    fn sandwich_by_value_kept<M: Metric>(
+        &self,
+        versor: &Multivector<T, M>,
+        operands: &Batch<T, M>,
+        grades: Grades,
+    ) -> Batch<T, M> {
+        Batch::sandwich_by_value(grades, versor, operands, self.parallel)
     }
 
     fn product_into<M: Metric>(
@@ -155,7 +316,7 @@ impl<T: Coefficient> Backend<T> for CpuBackend {
         rhs: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
-        lhs.product_into(op, rhs, out, self.parallel);
+        lhs.product_into(op, Grades::ALL, rhs, out, self.parallel);
     }
 
     fn sandwich_into<M: Metric>(
@@ -164,7 +325,7 @@ impl<T: Coefficient> Backend<T> for CpuBackend {
         operands: &Batch<T, M>,
         out: &mut Batch<T, M>,
     ) {
-        versors.sandwich_into(operands, out, self.parallel);
+        versors.sandwich_into(Grades::ALL, operands, out, self.parallel);
     }
 
     fn finish(&self) {}

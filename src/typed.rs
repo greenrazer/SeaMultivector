@@ -3,7 +3,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::blade::{BladeIndex, BladeSet};
+use crate::blade::{BladeIndex, BladeSet, Grades};
 use crate::coefficient::Coefficient;
 use crate::error::KindError;
 use crate::metric::Metric;
@@ -25,7 +25,7 @@ pub trait Kind:
     Copy + Default + fmt::Debug + PartialEq + Eq + Send + Sync + 'static + sealed::Sealed
 {
     /// Whether a value storing `blades` has this kind.
-    fn admits<B: BladeSet>(blades: B) -> bool;
+    fn admits<B: BladeSet>(blades: &B) -> bool;
 }
 
 /// Only even grades: rotors, motors, and lines in projective geometric algebra.
@@ -45,19 +45,19 @@ impl sealed::Sealed for Odd {}
 impl sealed::Sealed for Any {}
 
 impl Kind for Even {
-    fn admits<B: BladeSet>(blades: B) -> bool {
-        blades & B::ODD == B::EMPTY
+    fn admits<B: BladeSet>(blades: &B) -> bool {
+        !blades.has_any(Grades::ODD)
     }
 }
 
 impl Kind for Odd {
-    fn admits<B: BladeSet>(blades: B) -> bool {
-        blades & B::EVEN == B::EMPTY
+    fn admits<B: BladeSet>(blades: &B) -> bool {
+        !blades.has_any(Grades::EVEN)
     }
 }
 
 impl Kind for Any {
-    fn admits<B: BladeSet>(_: B) -> bool {
+    fn admits<B: BladeSet>(_: &B) -> bool {
         true
     }
 }
@@ -192,7 +192,7 @@ impl<T: Coefficient, M: Metric, K: Kind> Typed<T, M, K> {
 
     /// The set of stored blades.
     #[inline]
-    pub fn blades(&self) -> M::Bits {
+    pub fn blades(&self) -> &M::Bits {
         self.inner.blades()
     }
 
@@ -237,7 +237,7 @@ impl<T: Coefficient, M: Metric, K: Kind> Typed<T, M, K> {
     ///
     /// # Panics
     ///
-    /// Panics if `k` is above 6.
+    /// Panics if `k` is above the algebra's dimension.
     pub fn grade(&self, k: u32) -> Multivector<T, M> {
         self.inner.grade(k)
     }
@@ -460,11 +460,11 @@ mod tests {
 
     #[test]
     fn kinds_admit_only_their_parity() {
-        assert!(Even::admits(0b1001_0110_0110_1001_u16));
-        assert!(!Even::admits(0b10_u16));
-        assert!(Odd::admits(0b10_u16));
-        assert!(!Odd::admits(1_u16));
-        assert!(Any::admits(u16::MAX));
+        assert!(Even::admits(&0b1001_0110_0110_1001_u16));
+        assert!(!Even::admits(&0b10_u16));
+        assert!(Odd::admits(&0b10_u16));
+        assert!(!Odd::admits(&1_u16));
+        assert!(Any::admits(&u16::MAX));
     }
 
     #[test]
