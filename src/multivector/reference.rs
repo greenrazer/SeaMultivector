@@ -5,13 +5,14 @@
 //! for the builder that works from two product plans. And the plain products work pair by pair on
 //! 32-bit indices, with no tricks and no tree: the reference for every dimension.
 
-use super::*;
-
 use std::collections::BTreeMap;
 
-use crate::blade::WordSet;
-use crate::metric::ProductConstants;
-use crate::plan::{PlanEntry, PlanTerm, ProductPlan, Sandwich, TermOf, with_sandwich_plan};
+use crate::blade::sealed::Sealed;
+use crate::blade::{BladeIndex, BladeSet, Grades, WordSet};
+use crate::coefficient::Coefficient;
+use crate::metric::{Metric, ProductConstants};
+use crate::multivector::Multivector;
+use crate::plan::{self, Op, PlanEntry, PlanTerm, ProductPlan, Sandwich, TermOf};
 
 /// The product constants of a value's metric.
 fn constants<T: Coefficient, M: Metric>(a: &Multivector<T, M>) -> ProductConstants {
@@ -84,8 +85,8 @@ pub(crate) fn plain_product<T: Coefficient, M: Metric>(
     };
     match op {
         Op::Inner => {
-            add(Op::LeftContraction, false);
-            add(Op::RightContraction, true);
+            add(Op::LeftContraction, /* skip_scalar= */ false);
+            add(Op::RightContraction, /* skip_scalar= */ true);
         }
         _ => add(op, false),
     }
@@ -131,10 +132,8 @@ where
         .iter()
         .map(|o| {
             let mut c = T::zero();
-            for (n, (pairs, signs)) in pairs(a.blades, b.blades, o, constants)
-                .into_iter()
-                .enumerate()
-            {
+            let found = pairs(a.blades, b.blades, o, constants);
+            for (n, (pairs, signs)) in found.into_iter().enumerate() {
                 let term = dot(
                     (a.blades, &a.coefficients),
                     (b.blades, &b.coefficients),
@@ -291,7 +290,7 @@ pub(crate) fn sandwich_plan_only<T: Coefficient, M: Metric>(
     m: &Multivector<T, M>,
     x: &Multivector<T, M>,
 ) -> Multivector<T, M> {
-    with_sandwich_plan(
+    plan::with_sandwich_plan(
         Grades::ALL,
         &m.metric,
         &m.blades,
@@ -365,9 +364,9 @@ pub(crate) fn sandwich_terms<W: WordSet>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::collections::BTreeSet;
 
+    use super::*;
     use crate::blade::BladeTree;
     use crate::metric::Dynamic;
     use crate::traits::{
@@ -441,11 +440,11 @@ mod tests {
     }
 
     fn check_every_signature<W: WordSet>(cases: usize) {
-        let mut rng = XorShift(0x9E37_79B9_7F4A_7C15 ^ u64::from(W::DIM));
+        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15 ^ u64::from(W::DIM));
         let dim = W::DIM;
         for p in 0..=dim {
             for q in 0..=dim - p {
-                let metric = Dynamic::<W>::new(p, q, dim - p - q).unwrap();
+                let metric = Dynamic::<W>::try_new(p, q, dim - p - q).unwrap();
                 for case in 0..cases {
                     let (a, b) = (rng.multivector(metric), rng.multivector(metric));
                     let what = |op: &str| format!("{op} in ({p},{q},{}) case {case}", dim - p - q);
@@ -509,7 +508,7 @@ mod tests {
     /// The sandwich builder that works from two product plans lists the same terms, in the same
     /// order, as the bitset builder it replaced.
     fn check_sandwich_terms<W: WordSet>(cases: usize) {
-        let mut rng = XorShift(0x2545_F491_4F6C_DD1D ^ u64::from(W::DIM));
+        let mut rng = XorShift(0x2545_f491_4f6c_dd1d ^ u64::from(W::DIM));
         let dim = W::DIM;
         for p in 0..=dim {
             for q in 0..=dim - p {
@@ -624,11 +623,11 @@ mod tests {
     }
 
     fn check_plain_products<W: WordSet>(cases: usize) {
-        let mut rng = XorShift(0x6A09_E667_F3BC_C908 ^ u64::from(W::DIM));
+        let mut rng = XorShift(0x6a09_e667_f3bc_c908 ^ u64::from(W::DIM));
         let dim = W::DIM;
         for p in 0..=dim {
             for q in 0..=dim - p {
-                let metric = Dynamic::<W>::new(p, q, dim - p - q).unwrap();
+                let metric = Dynamic::<W>::try_new(p, q, dim - p - q).unwrap();
                 for case in 0..cases {
                     let (a, b) = (rng.multivector(metric), rng.multivector(metric));
                     for op in OPS {
@@ -660,10 +659,10 @@ mod tests {
     where
         BladeTree<N>: BladeSet,
     {
-        let mut rng = XorShift(0xBB67_AE85_84CA_A73B ^ u64::from(N));
+        let mut rng = XorShift(0xbb67_ae85_84ca_a73b ^ u64::from(N));
         for case in 0..cases {
             let [p, q, r] = rng.signature(N);
-            let metric = Dynamic::<BladeTree<N>>::new(p, q, r).unwrap();
+            let metric = Dynamic::<BladeTree<N>>::try_new(p, q, r).unwrap();
             let (a, b) = (rng.sparse(metric), rng.sparse(metric));
             let what = |op: &str| format!("{op} in ({p},{q},{r}) case {case}");
             for op in OPS {
@@ -717,17 +716,17 @@ mod tests {
     /// multiplies as it does in 6D, bit for bit.
     #[test]
     fn values_in_the_low_six_vectors_multiply_as_in_6d() {
-        let mut rng = XorShift(0x3C6E_F372_FE94_F82B);
+        let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
         for p in 0..=6 {
             for q in 0..=6 - p {
                 let r = 6 - p - q;
-                let six = Dynamic::<u64>::new(p, q, r).unwrap();
+                let six = Dynamic::<u64>::try_new(p, q, r).unwrap();
                 let [hp, hq, hr] = match (q, r) {
                     (0, 0) => [18, 0, 0],
                     (_, 0) => [p, q + 12, 0],
                     _ => [p, q, r + 12],
                 };
-                let eighteen = Dynamic::<BladeTree<18>>::new(hp, hq, hr).unwrap();
+                let eighteen = Dynamic::<BladeTree<18>>::try_new(hp, hq, hr).unwrap();
                 let embed = |v: &Multivector<f64, Dynamic<u64>>| {
                     Multivector::from_blades(eighteen, v.iter().map(|(i, c)| (i, *c))).unwrap()
                 };
@@ -749,18 +748,18 @@ mod tests {
     /// with the leaf plans.
     #[test]
     fn values_moved_into_upper_chunks_multiply_as_in_6d() {
-        let mut rng = XorShift(0xA54F_F53A_5F1D_36F1);
+        let mut rng = XorShift(0xa54f_f53a_5f1d_36f1);
         for p in 0..=6 {
             for q in 0..=6 - p {
                 let r = 6 - p - q;
-                let six = Dynamic::<u64>::new(p, q, r).unwrap();
+                let six = Dynamic::<u64>::try_new(p, q, r).unwrap();
                 let chunk1 = match (q, r) {
                     (0, 0) => [18, 0, 0],
                     (_, 0) => [6 + p, q + 6, 0],
                     _ => [6 + p, q, r + 6],
                 };
                 for (shift, [hp, hq, hr]) in [(6, chunk1), (12, [12 + p, q, r])] {
-                    let eighteen = Dynamic::<BladeTree<18>>::new(hp, hq, hr).unwrap();
+                    let eighteen = Dynamic::<BladeTree<18>>::try_new(hp, hq, hr).unwrap();
                     let moved = |v: &Multivector<f64, Dynamic<u64>>| {
                         let terms = v
                             .iter()
@@ -842,9 +841,9 @@ mod tests {
     /// `(M X) reverse(M)`; the merged plan multiplies in another order, hence the tolerance.
     #[test]
     fn tree_sandwiches_match_two_plain_products() {
-        let mut rng = XorShift(0x510E_527F_ADE6_82D1);
+        let mut rng = XorShift(0x510e_527f_ade6_82d1);
         for [p, q, r] in [[18, 0, 0], [17, 1, 0], [16, 0, 2], [9, 9, 0]] {
-            let metric = Dynamic::<BladeTree<18>>::new(p, q, r).unwrap();
+            let metric = Dynamic::<BladeTree<18>>::try_new(p, q, r).unwrap();
             for case in 0..6 {
                 let rotor = rng.rotor(metric, 12);
                 for grade in [1, 2] {
@@ -865,23 +864,18 @@ mod tests {
     /// the second, and agrees with its merged terms.
     #[test]
     fn sandwiches_above_the_budget_run_as_two_products() {
-        let mut rng = XorShift(0x9B05_688C_2B3E_6C1F);
-        let metric = Dynamic::<BladeTree<16>>::new(14, 1, 1).unwrap();
+        let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+        let metric = Dynamic::<BladeTree<16>>::try_new(14, 1, 1).unwrap();
         let signature = [14, 1, 1];
         for case in 0..6 {
             let (m, x) = (rng.rotor(metric, 10), rng.of_grade(metric, 2, 6));
             let (versor, operand) = (&m.blades, &x.blades);
             let merged =
                 Sandwich::build(Grades::ALL, signature, versor, operand, usize::MAX).unwrap();
-            let first = crate::plan::shared_product_plan(
-                Op::Geometric,
-                Grades::ALL,
-                signature,
-                versor,
-                operand,
-            )
-            .unwrap();
-            let second = crate::plan::shared_product_plan(
+            let first =
+                plan::shared_product_plan(Op::Geometric, Grades::ALL, signature, versor, operand)
+                    .unwrap();
+            let second = plan::shared_product_plan(
                 Op::Geometric,
                 Grades::ALL,
                 signature,

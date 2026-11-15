@@ -1,8 +1,12 @@
-use super::*;
+//! Products and sandwiches that compute only the blades of some grades.
 
 use crate::batch::Product;
+use crate::blade::Grades;
+use crate::coefficient::Coefficient;
 use crate::error::PlanError;
-use crate::plan::{try_with_product_plan, try_with_sandwich_plan};
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+use crate::plan;
 
 /// Products that keep only some grades of their result.
 ///
@@ -21,7 +25,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Euclid3, Grades, Multivector, Product};
     ///
     /// let a = Multivector::<f64, Euclid3>::from_str("e1 + 2e2").unwrap();
     /// let b = Multivector::<f64, Euclid3>::from_str("3e1 + e3").unwrap();
@@ -53,7 +59,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
         grades: Grades,
     ) -> Result<Self, PlanError> {
         self.assert_same_metric(rhs);
-        try_with_product_plan(
+        plan::try_with_product_plan(
             op.op(),
             grades,
             &self.metric,
@@ -81,7 +87,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Euclid3, Grades, Multivector};
     ///
     /// let rotor = Multivector::<f64, Euclid3>::from_str("0.6 + 0.8e12").unwrap();
     /// let x = Multivector::<f64, Euclid3>::from_str("e1 + e3").unwrap();
@@ -106,7 +114,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     pub fn try_sandwich_kept(&self, x: &Self, grades: Grades) -> Result<Self, PlanError> {
         self.assert_same_metric(x);
         let mut out =
-            try_with_sandwich_plan(grades, &self.metric, &self.blades, &x.blades, |plan| {
+            plan::try_with_sandwich_plan(grades, &self.metric, &self.blades, &x.blades, |plan| {
                 Self::from_raw(
                     self.metric,
                     plan.output().clone(),
@@ -123,10 +131,12 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "simd")]
+    use crate::backend::SimdBackend;
     use crate::backend::{Backend, CpuBackend};
     use crate::batch::Batch;
-    use crate::blade::BladeTree;
     use crate::blade::sealed::Sealed;
+    use crate::blade::{BladeIndex, BladeSet, BladeTree};
     use crate::metric::Dynamic;
     use crate::plan::{Op, Sandwich};
     use crate::traits::ScalarProduct;
@@ -203,8 +213,8 @@ mod tests {
     /// Kept results are the grade parts of whole results, bit for bit: on single values, on
     /// batches, and through the CPU and SIMD backends, for every product and the sandwich.
     fn check<B: BladeSet>(p: u8, q: u8, r: u8, cases: usize) {
-        let metric = Dynamic::<B>::new(p, q, r).unwrap();
-        let mut rng = XorShift(0x2C1B_3C6D_7A5E_9F41 ^ u64::from(B::DIM) << 8 ^ u64::from(p));
+        let metric = Dynamic::<B>::try_new(p, q, r).unwrap();
+        let mut rng = XorShift(0x2c1b_3c6d_7a5e_9f41 ^ u64::from(B::DIM) << 8 ^ u64::from(p));
         let all = B::BLADES - 1;
         let ops = [
             Product::Geometric,
@@ -247,7 +257,7 @@ mod tests {
                 );
                 #[cfg(feature = "simd")]
                 {
-                    let simd = crate::backend::SimdBackend::default();
+                    let simd = SimdBackend::default();
                     let kept_batch = simd.product_kept(op, &xa, &xb, kept);
                     assert!(
                         same(&kept_batch, &simd.product(op, &xa, &xb)),
@@ -265,7 +275,7 @@ mod tests {
             assert!(same(&batch, &xa.sandwich(&xb)), "{what}: batch sandwich");
             #[cfg(feature = "simd")]
             {
-                let simd = crate::backend::SimdBackend::default();
+                let simd = SimdBackend::default();
                 let kept_batch = simd.sandwich_kept(&xa, &xb, kept);
                 assert!(
                     same(&kept_batch, &simd.sandwich(&xa, &xb)),
@@ -293,7 +303,7 @@ mod tests {
     /// A product whose whole plan passes the entry cap fits when it keeps few enough grades.
     #[test]
     fn keeping_grades_brings_a_plan_under_the_cap() {
-        let metric = Dynamic::<BladeTree<18>>::new(18, 0, 0).unwrap();
+        let metric = Dynamic::<BladeTree<18>>::try_new(18, 0, 0).unwrap();
         // 65 full leaves, as in the cap's own test: 65² · 4,096 pairs in all.
         let blades = (0..65_u32)
             .flat_map(|leaf| (0..64).map(move |k| (BladeIndex::new(leaf << 6 | k), 1.0)));

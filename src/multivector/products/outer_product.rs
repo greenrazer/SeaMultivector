@@ -1,5 +1,9 @@
-use super::*;
+//! The outer (wedge) product.
 
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+use crate::plan::Op;
 use crate::traits::OuterProduct;
 
 impl<T: Coefficient, M: Metric> OuterProduct for Multivector<T, M> {

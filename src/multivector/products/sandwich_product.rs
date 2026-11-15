@@ -1,6 +1,10 @@
-use super::*;
+//! The sandwich product `M X reverse(M)`, which applies a versor.
 
-use crate::plan::with_sandwich_plan;
+use crate::blade::Grades;
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+use crate::plan;
 use crate::traits::SandwichProduct;
 
 impl<T: Coefficient, M: Metric> SandwichProduct for Multivector<T, M> {
@@ -18,7 +22,7 @@ impl<T: Coefficient, M: Metric> SandwichProduct for Multivector<T, M> {
     fn sandwich_product(&self, x: &Self) -> Self {
         self.assert_same_metric(x);
         let mut out =
-            with_sandwich_plan(Grades::ALL, &self.metric, &self.blades, &x.blades, |plan| {
+            plan::with_sandwich_plan(Grades::ALL, &self.metric, &self.blades, &x.blades, |plan| {
                 Self::from_raw(
                     self.metric,
                     plan.output().clone(),
@@ -42,7 +46,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{BladeIndex, Euclid3, Multivector};
     ///
     /// // A rotor by 90 degrees in the e12 plane turns e1 into e2.
     /// let (s, c) = std::f64::consts::FRAC_PI_4.sin_cos();
@@ -52,6 +58,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// turned.simplify();
     /// assert_eq!(turned.to_string(), "3,0,0>e2");
     /// ```
+    #[must_use]
     pub fn sandwich(&self, x: &Self) -> Self {
         self.sandwich_product(x)
     }

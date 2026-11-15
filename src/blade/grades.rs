@@ -1,6 +1,6 @@
 //! Sets of grades, the form in which unary operations and kept-grade products name blades.
 
-use std::fmt;
+use std::fmt::{self, Debug, Formatter};
 use std::ops::{BitAnd, BitOr};
 
 use super::MAX_VECTORS;
@@ -55,27 +55,32 @@ impl Grades {
     /// # Panics
     ///
     /// Panics if `k` is above 18.
+    #[must_use]
     pub const fn only(k: u32) -> Self {
         assert!(k <= MAX_VECTORS as u32, "grades run from 0 to 18");
         Self(1 << k)
     }
 
     /// Whether the set holds grade `k`.
+    #[must_use]
     pub const fn contains(self, k: u32) -> bool {
         k <= MAX_VECTORS as u32 && self.0 >> k & 1 == 1
     }
 
     /// Whether the set holds no grade.
+    #[must_use]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
     /// The grades of both sets.
+    #[must_use]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
     /// The grades in both sets.
+    #[must_use]
     pub const fn intersection(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
@@ -92,13 +97,13 @@ impl Grades {
 
     /// The grades 0 to 6 of the set, as an index into a table of 128 masks.
     pub(crate) const fn low_seven(self) -> usize {
-        (self.0 & 0x7F) as usize
+        (self.0 & 0x7f) as usize
     }
 
     /// The grades a leaf's own blades may have when its ancestors contribute `shift` vectors:
     /// [`shifted_down`](Self::shifted_down), limited to the grades 0 to 6 a leaf holds.
     pub(crate) const fn of_leaf(self, shift: u32) -> Self {
-        Self(self.shifted_down(shift).0 & 0x7F)
+        Self(self.shifted_down(shift).0 & 0x7f)
     }
 
     /// The set as bits, bit k for grade k.
@@ -110,9 +115,9 @@ impl Grades {
 binary_operator!([] BitOr::bitor(a: Grades, b: Grades) -> Grades { a.union(*b) });
 binary_operator!([] BitAnd::bitand(a: Grades, b: Grades) -> Grades { a.intersection(*b) });
 
-impl fmt::Debug for Grades {
+impl Debug for Grades {
     /// Lists the grades: `Grades[0, 2]`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str("Grades")?;
         f.debug_list()
             .entries((0..=u32::from(MAX_VECTORS)).filter(|&k| self.contains(k)))

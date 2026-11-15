@@ -46,6 +46,7 @@ macro_rules! renamed {
     (&self: $($old:ident => $new:ident -> $Out:ty, $note:literal;)*) => {$(
         #[deprecated(since = "0.2.0", note = $note)]
         #[doc = concat!("Renamed to `", stringify!($new), "`.")]
+        #[must_use]
         pub fn $old(&self) -> $Out {
             self.$new()
         }

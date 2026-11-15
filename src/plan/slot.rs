@@ -5,6 +5,14 @@
 
 use std::fmt::Debug;
 
+use crate::blade::sealed::Sealed;
+
+/// The entry type of `B`'s plans.
+pub(crate) type EntryOf<B> = <<B as Sealed>::Slot as Slot>::Entry;
+
+/// The sandwich term type of `B`'s plans.
+pub(crate) type TermOf<B> = <<B as Sealed>::Slot as Slot>::Term;
+
 /// The width of the coefficient slots of a plan: `u8` for the 64 blades of a word, `u32` for the
 /// 2¹⁸ of a tree.
 pub trait Slot: Copy + Debug + Eq + Send + Sync + 'static {
@@ -14,6 +22,7 @@ pub trait Slot: Copy + Debug + Eq + Send + Sync + 'static {
     type Term: PlanTerm<Slot = Self>;
 
     /// The slot as an index into coefficients or planes.
+    #[must_use]
     fn index(self) -> usize;
 }
 
@@ -23,16 +32,21 @@ pub trait PlanEntry: Copy + Debug + Eq + Send + Sync + 'static {
     type Slot: Slot;
 
     /// The entry `± lhs[lhs] * rhs[rhs]`, negative if `negative`.
+    #[must_use]
     fn new(lhs: usize, rhs: usize, negative: bool) -> Self;
     /// The left operand's slot.
+    #[must_use]
     fn lhs(&self) -> Self::Slot;
     /// The right operand's slot.
+    #[must_use]
     fn rhs(&self) -> Self::Slot;
     /// Whether the product is subtracted.
+    #[must_use]
     fn negative(&self) -> bool;
 
     /// The same entry with its sign flipped if `flip`.
     #[inline]
+    #[must_use]
     fn flipped(self, flip: bool) -> Self {
         Self::new(
             self.lhs().index(),
@@ -49,14 +63,19 @@ pub trait PlanTerm: Copy + Debug + Eq + Send + Sync + 'static {
 
     /// The term `coefficient * m[first] * x[operand] * m[second]`, with a coefficient of -2, -1,
     /// 1 or 2.
+    #[must_use]
     fn new(first: usize, operand: usize, second: usize, coefficient: i8) -> Self;
     /// The versor's first slot.
+    #[must_use]
     fn first(&self) -> Self::Slot;
     /// The operand's slot.
+    #[must_use]
     fn operand(&self) -> Self::Slot;
     /// The versor's second slot.
+    #[must_use]
     fn second(&self) -> Self::Slot;
     /// The integer coefficient: -2, -1, 1 or 2.
+    #[must_use]
     fn coefficient(&self) -> i8;
 }
 
@@ -213,7 +232,7 @@ impl PlanTerm for WideTerm {
 
     #[inline]
     fn first(&self) -> u32 {
-        self.0[0] & 0x00FF_FFFF
+        self.0[0] & 0x00ff_ffff
     }
 
     #[inline]
@@ -234,38 +253,51 @@ impl PlanTerm for WideTerm {
 
 #[cfg(test)]
 mod tests {
+    use std::mem;
+
     use super::*;
 
     #[test]
     fn word_entries_and_terms_keep_their_size() {
-        assert_eq!(std::mem::size_of::<Entry>(), 3);
-        assert_eq!(std::mem::size_of::<Term>(), 4);
-        assert_eq!(std::mem::size_of::<WideEntry>(), 8);
-        assert_eq!(std::mem::size_of::<WideTerm>(), 12);
+        assert_eq!(mem::size_of::<Entry>(), 3);
+        assert_eq!(mem::size_of::<Term>(), 4);
+        assert_eq!(mem::size_of::<WideEntry>(), 8);
+        assert_eq!(mem::size_of::<WideTerm>(), 12);
     }
 
     #[test]
     fn entries_and_terms_round_trip_their_parts() {
         for negative in [false, true] {
             let e = Entry::new(63, 7, negative);
-            assert_eq!((e.lhs(), e.rhs(), e.negative()), (63, 7, negative));
+            assert_eq!(
+                (e.lhs(), e.rhs(), e.negative()),
+                (63, 7, negative),
+                "negative: {negative}"
+            );
             let w = WideEntry::new((1 << 18) - 1, 5, negative);
             assert_eq!(
                 (w.lhs(), w.rhs(), w.negative()),
-                ((1 << 18) - 1, 5, negative)
+                ((1 << 18) - 1, 5, negative),
+                "negative: {negative}"
             );
-            assert_eq!(w.flipped(true).negative(), !negative);
+            assert_eq!(
+                w.flipped(true).negative(),
+                !negative,
+                "flipping negative: {negative}"
+            );
         }
         for coefficient in [-2, -1, 1, 2] {
             let t = Term::new(1, 2, 3, coefficient);
             assert_eq!(
                 (t.first(), t.operand(), t.second(), t.coefficient()),
-                (1, 2, 3, coefficient)
+                (1, 2, 3, coefficient),
+                "coefficient {coefficient}"
             );
             let w = WideTerm::new(200_000, 3, 262_143, coefficient);
             assert_eq!(
                 (w.first(), w.operand(), w.second(), w.coefficient()),
-                (200_000, 3, 262_143, coefficient)
+                (200_000, 3, 262_143, coefficient),
+                "coefficient {coefficient}"
             );
         }
     }

@@ -1,0 +1,13 @@
+# Google Rust style guide, "Use the appropriate formatting tool":
+# https://google.github.io/styleguide/rustguide.html#use-the-appropriate-formatting-tool
+#
+# Every option after `max_width` is unstable. `cargo +nightly fmt` applies them; stable
+# `cargo fmt` warns that it skips them, formats everything else the same way, and never undoes
+# what they did.
+max_width = 100
+hex_literal_case = "Lower"
+format_macro_matchers = true
+# "A `use` statement should import items from one module."
+imports_granularity = "Module"
+# The guide is silent on grouping; CODE_STANDARDS.md asks for std, external, then crate imports.
+group_imports = "StdExternalCrate"

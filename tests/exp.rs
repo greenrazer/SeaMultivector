@@ -3,11 +3,13 @@
 
 mod common;
 
-use common::{TOL_F64, assert_close};
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use common::TOL_F64;
+use seagrass_math::{Dyn3, Dyn4, Motor, Multivector, Pga3};
 
 fn euclid3(s: &str) -> Multivector<f64, Dyn3> {
-    Multivector::<_, Dyn3>::from_str(&format!("3>{s}")).unwrap()
+    Multivector::<_, Dyn3>::from_str(&format!("3>{s}")).expect("a valid multivector literal")
 }
 
 /// e1 squares to 1 and commutes with scalars, so exp(x + x e1) = e^x (cosh x + sinh x e1).
@@ -21,7 +23,7 @@ fn exp_of_scalar_plus_vector_matches_closed_form() {
             x.exp() * x.cosh(),
             x.exp() * x.sinh()
         ));
-        assert_close(&a.exp(), &expected, TOL_F64);
+        common::assert_close(&a.exp(), &expected, TOL_F64);
     }
 }
 
@@ -37,7 +39,7 @@ fn exp_of_screw_bivector_matches_composed_motors() {
 
         let composed = Motor::<_, Pga3>::new_translation_motor(0.0, 0.0, distance)
             * Motor::<_, Pga3>::new_rotation_motor(0.0, 0.0, angle);
-        assert_close(&screw, &composed, TOL_F64);
+        common::assert_close(&screw, &composed, TOL_F64);
     }
 }
 
@@ -47,7 +49,7 @@ fn exp_of_mixed_grade_argument_has_inverse_exp_of_negation() {
     let a =
         Multivector::<f64, Dyn4>::from_str("3,0,1>1 + e1 - 2e23 + 0.5e4 + 3e124 - e1234").unwrap();
     let product = &a.exp() * &(-&a).exp();
-    assert_close(
+    common::assert_close(
         &product,
         &Multivector::<f64, Dyn4>::from_str("3,0,1>1").unwrap(),
         TOL_F64,

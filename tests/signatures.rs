@@ -16,8 +16,12 @@
 
 mod common;
 
-use common::{DenseArray, TOL_F64, assert_close_in, every_signature};
-use seagrass_math::prelude::*;
+use std::any;
+
+use common::{DenseArray, TOL_F64, every_signature};
+use seagrass_math::{
+    BladeIndex, Dynamic, Metric, Multivector, SandwichProduct, ScalarProduct, Signature,
+};
 
 /// A signature and the product of every pair of its basis blades, worked out by hand.
 struct Algebra {
@@ -248,7 +252,7 @@ fn value<M: Metric>(metric: M, coefficients: &[f64]) -> Multivector<f64, M> {
         .enumerate()
         .filter(|(_, c)| **c != 0.0)
         .map(|(blade, c)| (BladeIndex::new(blade as u32), *c));
-    Multivector::from_blades(metric, blades).unwrap()
+    Multivector::from_blades(metric, blades).expect("every blade is in the algebra")
 }
 
 /// Asserts that `actual` agrees with the reference coefficients `expected`, counting blades it
@@ -257,7 +261,7 @@ fn value<M: Metric>(metric: M, coefficients: &[f64]) -> Multivector<f64, M> {
 fn assert_matches<M: Metric>(actual: &Multivector<f64, M>, expected: &[f64], what: &str) {
     let mut dense = [0.0; 64];
     dense[..expected.len()].copy_from_slice(expected);
-    assert_close_in(actual, &DenseArray(dense), TOL_F64, what);
+    common::assert_close_in(actual, &DenseArray(dense), TOL_F64, what);
 }
 
 /// Runs every operation on random values in `metric` against the hand-worked reference.
@@ -267,14 +271,14 @@ fn check<M: Metric>(metric: M) {
     // Fewer cases in higher dimensions, where each value already holds up to 64 blades.
     let cases = [0, 0, 0, 60, 40, 20, 10][algebra.dim as usize];
     let mut rng =
-        Rng(0x9E37_79B9_7F4A_7C15 ^ (u64::from(p) << 16 | u64::from(q) << 8 | u64::from(r)));
+        Rng(0x9e37_79b9_7f4a_7c15 ^ (u64::from(p) << 16 | u64::from(q) << 8 | u64::from(r)));
     for case in 0..cases {
         let (x, y) = (rng.value(&algebra), rng.value(&algebra));
         let (a, b) = (value(metric, &x), value(metric, &y));
         let what = |op: &str| {
             format!(
                 "{op} in {}, case {case}\n  a = {a}\n  b = {b}",
-                std::any::type_name::<M>()
+                any::type_name::<M>()
             )
         };
 
@@ -300,7 +304,7 @@ fn check<M: Metric>(metric: M) {
         let (mut actual, mut expected) = ([0.0; 64], [0.0; 64]);
         actual[0] = a.scalar_product(&b);
         expected[0] = algebra.geometric(&x, &y)[0];
-        assert_close_in(
+        common::assert_close_in(
             &DenseArray(actual),
             &DenseArray(expected),
             TOL_F64,
@@ -353,7 +357,7 @@ macro_rules! test_signature {
         #[test]
         fn $name() {
             check(Signature::<$p, $q, $r>);
-            check(Dynamic::<$bits>::new($p, $q, $r).unwrap());
+            check(Dynamic::<$bits>::try_new($p, $q, $r).unwrap());
         }
     };
 }

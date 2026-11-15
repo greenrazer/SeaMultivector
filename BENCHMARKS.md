@@ -123,7 +123,7 @@ cached product plans and inline coefficient storage.
 | Case | 0.1 (ns) | 0.2 (ns) | Change |
 |---|---:|---:|---:|
 | PGA3D motor × motor | 239.1 | 50.7 | −79% |
-| PGA3D motor applied to a point (`/`) | 511.2 | 56.7 | −89% |
+| PGA3D motor applied to a point (`apply`) | 511.2 | 56.7 | −89% |
 | PGA3D point & point (join) | 188.4 | 85.0 | −55% |
 | PGA3D line ^ plane (meet) | 87.0 | 35.7 | −59% |
 | PGA3D exp(line) → motor | 272.4 | 86.8 | −68% |

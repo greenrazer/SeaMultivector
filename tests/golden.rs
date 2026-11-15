@@ -19,18 +19,21 @@
 
 mod common;
 
-use common::{TOL_F64, assert_sparse_close_in, every_signature};
-use seagrass_math::BladeTree;
-use seagrass_math::prelude::*;
+use std::any;
+
+use common::{TOL_F64, every_signature};
+use seagrass_math::{
+    BladeTree, Dynamic, Metric, Multivector, SandwichProduct, ScalarProduct, Signature,
+};
 
 /// One case of a fixture file: its number and its `name = value` lines.
-struct Case<'a> {
+struct Case<'fixture> {
     number: usize,
-    lines: Vec<(&'a str, &'a str)>,
+    lines: Vec<(&'fixture str, &'fixture str)>,
 }
 
-impl<'a> Case<'a> {
-    fn value(&self, name: &str) -> &'a str {
+impl<'fixture> Case<'fixture> {
+    fn value(&self, name: &str) -> &'fixture str {
         self.lines
             .iter()
             .find(|(n, _)| *n == name)
@@ -42,12 +45,13 @@ impl<'a> Case<'a> {
 /// The cases of a fixture file, skipping blank lines and `#` comments.
 fn cases(fixture: &str) -> Vec<Case<'_>> {
     let mut cases: Vec<Case<'_>> = Vec::new();
-    for line in fixture.lines().map(str::trim) {
+    let lines = fixture.lines().map(str::trim);
+    for line in lines {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if let Some(number) = line.strip_prefix("case ") {
-            let number = number.parse().expect("a case number");
+            let number: usize = number.parse().expect("a case number");
             cases.push(Case {
                 number,
                 lines: Vec::new(),
@@ -100,7 +104,7 @@ fn check<M: Metric>(metric: M, fixture: &str) {
         ("left complement", Multivector::left_complemented),
         ("right complement", Multivector::right_complemented),
     ];
-    let kind = std::any::type_name::<M>();
+    let kind = any::type_name::<M>();
     for case in cases(fixture) {
         let (a, b) = (parse(case.value("a")), parse(case.value("b")));
         let context = |name: &str| {
@@ -110,7 +114,7 @@ fn check<M: Metric>(metric: M, fixture: &str) {
             )
         };
         for (name, op) in binary {
-            assert_sparse_close_in(
+            common::assert_sparse_close_in(
                 &op(&a, &b),
                 &parse(case.value(name)),
                 TOL_F64,
@@ -118,11 +122,16 @@ fn check<M: Metric>(metric: M, fixture: &str) {
             );
         }
         for (name, op) in unary {
-            assert_sparse_close_in(&op(&a), &parse(case.value(name)), TOL_F64, &context(name));
+            common::assert_sparse_close_in(
+                &op(&a),
+                &parse(case.value(name)),
+                TOL_F64,
+                &context(name),
+            );
         }
         let scalar = Multivector::from_scalar(metric, a.scalar_product(&b));
         let name = "scalar product";
-        assert_sparse_close_in(&scalar, &parse(case.value(name)), TOL_F64, &context(name));
+        common::assert_sparse_close_in(&scalar, &parse(case.value(name)), TOL_F64, &context(name));
     }
 }
 
@@ -142,7 +151,7 @@ macro_rules! test_signature {
                 ".txt"
             ));
             check(Signature::<$p, $q, $r>, fixture);
-            check(Dynamic::<$bits>::new($p, $q, $r).unwrap(), fixture);
+            check(Dynamic::<$bits>::try_new($p, $q, $r).unwrap(), fixture);
         }
     };
 }

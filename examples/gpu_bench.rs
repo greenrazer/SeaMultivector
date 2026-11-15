@@ -16,13 +16,20 @@
 //! `target/gpu_bench.svg` (the readme's `docs/gpu-motor-point.svg`). With `--cpu`, only the CPU
 //! rows run, without a GPU, and go to `target/cpu_bench.csv`.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::hint::black_box;
+use std::path::Path;
 use std::time::Instant;
+use std::{array, env, fs, hint, mem};
 
+use geometric_algebra::ppga3d;
+use nalgebra::Vector3;
 use rayon::prelude::*;
-use seagrass_math::prelude::*;
-use seagrass_math::{BladeSet, BladeTree, Dyn5, GpuBatch, WordSet};
+use seagrass_math::{
+    Backend, Batch, BladeIndex, BladeSet, BladeTree, CpuBackend, Dyn4, Dyn5, Dyn6, Dyn18,
+    GpuBackend, GpuBatch, GpuOptions, Grades, Metric, Motor, Multivector, Pga3, Product,
+    ShaderMode, SimdBackend, WordSet,
+};
 use wgpu::util::DeviceExt;
 
 const SIZES: [usize; 5] = [1_000, 10_000, 100_000, 1_000_000, 4_000_000];
@@ -191,7 +198,7 @@ fn time_gpu<M: Metric>(
         let (a, b) = (gpu.upload(lhs), gpu.upload(rhs));
         let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades().clone(), n));
         run(gpu, &a, &b, &mut out);
-        black_box(gpu.download(&out));
+        hint::black_box(gpu.download(&out));
     });
     Measurement {
         workload,
@@ -291,7 +298,7 @@ fn seagrass_cpu_rows<M: Metric>(
         let mut out = output.clone();
         rows.push(cpu_row(workload, name, n, || {
             run(backend, &mut out);
-            black_box(&out);
+            hint::black_box(&out);
         }));
     }
 }
@@ -433,7 +440,7 @@ impl HandWritten {
             self.device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .expect("device");
-            black_box(staging.get_mapped_range(..).expect("mapped").len());
+            hint::black_box(staging.get_mapped_range(..).expect("mapped").len());
         });
         Measurement {
             workload: "motor applied to a point",
@@ -567,7 +574,7 @@ fn pga_workloads(
         let resident = seconds_per_call(|| {
             for _ in 0..frames {
                 gpu.product_into(Product::Geometric, &g_step, &g_motors, &mut g_next);
-                std::mem::swap(&mut g_motors, &mut g_next);
+                mem::swap(&mut g_motors, &mut g_next);
                 gpu.sandwich_into(&g_motors, &g_points, &mut g_moved);
             }
             gpu.finish();
@@ -586,9 +593,9 @@ fn pga_workloads(
         let (mut motors, mut next, mut out) = (motors_a.clone(), motors_a.clone(), moved.clone());
         rows.push(cpu_row(w, name, n, || {
             cpu.product_into(Product::Geometric, &step, &motors, &mut next);
-            std::mem::swap(&mut motors, &mut next);
+            mem::swap(&mut motors, &mut next);
             cpu.sandwich_into(&motors, &points, &mut out);
-            black_box(&out);
+            hint::black_box(&out);
         }));
     }
     let glam_step = glam::Mat4::from_rotation_translation(
@@ -599,18 +606,18 @@ fn pga_workloads(
         .iter()
         .map(|p| glam::Vec4::new(p.x, p.y, p.z, 1.0))
         .collect();
-    let mut glam_matrices = matrices.clone();
+    let mut glam_matrices = matrices;
     let mut glam_out = vec![glam::Vec4::ZERO; n];
     rows.push(cpu_row(w, "glam Mat4, 1 thread", n, || {
-        for ((m, p), o) in glam_matrices
+        let elements = glam_matrices
             .iter_mut()
             .zip(&glam_points)
-            .zip(&mut glam_out)
-        {
+            .zip(&mut glam_out);
+        for ((m, p), o) in elements {
             *m = glam_step * *m;
             *o = *m * *p;
         }
-        black_box(&glam_out);
+        hint::black_box(&glam_out);
     }));
     rows.push(cpu_row(w, "glam Mat4, rayon", n, || {
         glam_matrices
@@ -621,7 +628,7 @@ fn pga_workloads(
                 *m = glam_step * *m;
                 *o = *m * *p;
             });
-        black_box(&glam_out);
+        hint::black_box(&glam_out);
     }));
 }
 
@@ -639,8 +646,8 @@ fn nalgebra_isometry(([rx, ry, rz], [x, y, z]): &([f32; 3], [f32; 3])) -> nalgeb
     )
 }
 
-fn ga_motor(([rx, ry, rz], [x, y, z]): &([f32; 3], [f32; 3])) -> geometric_algebra::ppga3d::Motor {
-    geometric_algebra::ppga3d::Motor::new(1.0, *rx, *ry, *rz, 0.0, *x, *y, *z)
+fn ga_motor(([rx, ry, rz], [x, y, z]): &([f32; 3], [f32; 3])) -> ppga3d::Motor {
+    ppga3d::Motor::new(1.0, *rx, *ry, *rz, 0.0, *x, *y, *z)
 }
 
 /// Runs `f` over paired inputs into outputs, on one thread and with rayon.
@@ -658,14 +665,14 @@ fn pairwise<A: Sync, B: Sync, O: Send + Clone>(
         for ((o, a), b) in out.iter_mut().zip(a).zip(b) {
             *o = f(a, b);
         }
-        black_box(&out);
+        hint::black_box(&out);
     }));
     rows.push(cpu_row(workload, &format!("{name}, rayon"), n, || {
         out.par_iter_mut()
             .zip(a)
             .zip(b)
             .for_each(|((o, a), b)| *o = f(a, b));
-        black_box(&out);
+        hint::black_box(&out);
     }));
 }
 
@@ -722,7 +729,7 @@ fn competitors_motor_times_motor(
         m.chunks(8)
             .map(|c| {
                 let angle = |axis: usize| {
-                    ultraviolet::f32x8::from(std::array::from_fn::<f32, 8, _>(|l| {
+                    ultraviolet::f32x8::from(array::from_fn::<f32, 8, _>(|l| {
                         c.get(l).map_or(0.0, |m| m.0[axis])
                     }))
                 };
@@ -795,7 +802,7 @@ fn competitors_motor_on_point(
     let motors: Vec<_> = motions.iter().map(ga_motor).collect();
     let points: Vec<_> = xyz
         .iter()
-        .map(|p| geometric_algebra::ppga3d::Point::new(1.0, p.x, p.y, p.z))
+        .map(|p| ppga3d::Point::new(1.0, p.x, p.y, p.z))
         .collect();
     pairwise(
         w,
@@ -809,7 +816,7 @@ fn competitors_motor_on_point(
         .chunks(8)
         .map(|c| {
             let angle = |axis: usize| {
-                ultraviolet::f32x8::from(std::array::from_fn::<f32, 8, _>(|l| {
+                ultraviolet::f32x8::from(array::from_fn::<f32, 8, _>(|l| {
                     c.get(l).map_or(0.0, |m| m.0[axis])
                 }))
             };
@@ -820,7 +827,7 @@ fn competitors_motor_on_point(
         .chunks(8)
         .map(|c| {
             let lane = |axis: usize| {
-                ultraviolet::f32x8::from(std::array::from_fn::<f32, 8, _>(|l| {
+                ultraviolet::f32x8::from(array::from_fn::<f32, 8, _>(|l| {
                     c.get(l).map_or(0.0, |p| p[axis])
                 }))
             };
@@ -856,11 +863,13 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
             .collect()
     };
 
-    let cga = Dyn5::new(4, 1, 0).unwrap();
+    let cga = Dyn5::try_new(4, 1, 0).expect("a signature of the set's dimension");
     let vectors = 0b0001_0000_0000_0001_0000_0001_0001_0110_u32; // e1..e5
     let (a, b) = (
-        Batch::from_planes(cga, vectors, n, batch(u64::from(vectors), 5)).unwrap(),
-        Batch::from_planes(cga, vectors, n, batch(u64::from(vectors), 5)).unwrap(),
+        Batch::from_planes(cga, vectors, n, batch(u64::from(vectors), 5))
+            .expect("one plane of coefficients per stored blade"),
+        Batch::from_planes(cga, vectors, n, batch(u64::from(vectors), 5))
+            .expect("one plane of coefficients per stored blade"),
     );
     let w = "CGA (4,1) vector × vector";
     let cpu = a.geometric_product(&b);
@@ -883,11 +892,13 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
         rows,
     );
 
-    let sta = Dyn4::new(1, 3, 0).unwrap();
+    let sta = Dyn4::try_new(1, 3, 0).expect("a signature of the set's dimension");
     let (rotors, vectors) = (0x9669_u16, 0x0116_u16);
     let (m, x) = (
-        Batch::from_planes(sta, rotors, n, batch(u64::from(rotors), 4)).unwrap(),
-        Batch::from_planes(sta, vectors, n, batch(u64::from(vectors), 4)).unwrap(),
+        Batch::from_planes(sta, rotors, n, batch(u64::from(rotors), 4))
+            .expect("one plane of coefficients per stored blade"),
+        Batch::from_planes(sta, vectors, n, batch(u64::from(vectors), 4))
+            .expect("one plane of coefficients per stored blade"),
     );
     let w = "STA (1,3) Lorentz transformation of a vector";
     let cpu = m.sandwich(&x);
@@ -910,11 +921,13 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
         rows,
     );
 
-    let six = Dyn6::new(6, 0, 0).unwrap();
+    let six = Dyn6::try_new(6, 0, 0).expect("a signature of the set's dimension");
     let (bivectors, vectors) = (<u64 as WordSet>::GRADE[2], <u64 as WordSet>::GRADE[1]);
     let (a, b) = (
-        Batch::from_planes(six, bivectors, n, batch(bivectors, 6)).unwrap(),
-        Batch::from_planes(six, vectors, n, batch(vectors, 6)).unwrap(),
+        Batch::from_planes(six, bivectors, n, batch(bivectors, 6))
+            .expect("one plane of coefficients per stored blade"),
+        Batch::from_planes(six, vectors, n, batch(vectors, 6))
+            .expect("one plane of coefficients per stored blade"),
     );
     let w = "6D bivector × vector";
     let cpu = a.geometric_product(&b);
@@ -950,7 +963,7 @@ fn grade_18(grade: u32) -> BladeTree<18> {
 /// The 18D products of `research.md` section 8.3, in signature (17, 1, 0), at the batch sizes
 /// it measured them at and at 8,192: each the largest power of two whose output fits 1 GiB.
 fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>) {
-    let metric = Dyn18::new(17, 1, 0).unwrap();
+    let metric = Dyn18::try_new(17, 1, 0).expect("a signature of the set's dimension");
     let (vectors, bivectors, trivectors) = (grade_18(1), grade_18(2), grade_18(3));
     let workloads: [(&'static str, &BladeTree<18>, &BladeTree<18>, usize); 5] = [
         ("18D vector × vector", &vectors, &vectors, 1 << 20),
@@ -973,7 +986,8 @@ fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>
                 let planes = (0..blades.count_ones() as usize * n)
                     .map(|_| random.next())
                     .collect();
-                Batch::from_planes(metric, blades.clone(), n, planes).unwrap()
+                Batch::from_planes(metric, blades.clone(), n, planes)
+                    .expect("one plane of coefficients per stored blade")
             };
             let (a, b) = (batch(lhs, &mut random), batch(rhs, &mut random));
             let cpu = a.geometric_product(&b);
@@ -1009,11 +1023,12 @@ fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>
             .map(|blade| (blade, random.next() * 0.05))
             .chain([(BladeIndex::SCALAR, 1.0)]),
     )
-    .unwrap();
+    .expect("every blade is in the algebra");
     for n in [1 << 20, 8_192] {
         eprintln!("{w}, n = {n}");
         let planes = (0..18 * n).map(|_| random.next()).collect();
-        let x = Batch::from_planes(metric, vectors.clone(), n, planes).unwrap();
+        let x = Batch::from_planes(metric, vectors.clone(), n, planes)
+            .expect("one plane of coefficients per stored blade");
         let cpu = CpuBackend::default().sandwich_by_value_kept(&rotor, &x, kept);
         for (name, gpu) in gpus {
             rows.push(time_gpu(
@@ -1182,6 +1197,7 @@ text {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var
             lx + 28.0
         );
         svg.push_str(&marker(s.marker, lx + 14.0, ly, s.slot));
+        svg.push('\n');
         let _ = writeln!(
             svg,
             r#"<text x="{}" y="{}">{}</text>"#,
@@ -1264,24 +1280,25 @@ text {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var
     for (s, points) in series.iter().zip(&points) {
         for &(px, py) in points {
             svg.push_str(&marker(s.marker, x(px), y(py), s.slot));
+            svg.push('\n');
         }
     }
     svg.push_str("</svg>\n");
     svg
 }
 
-/// An 8 px marker with a 2 px ring in the surface color.
+/// An 8 px marker with a 2 px ring in the surface color, as one SVG element.
 fn marker(shape: Marker, cx: f64, cy: f64, slot: usize) -> String {
     match shape {
         Marker::Circle => {
-            format!(r#"<circle class="mark f{slot}" cx="{cx:.1}" cy="{cy:.1}" r="4.5"/>"#) + "\n"
+            format!(r#"<circle class="mark f{slot}" cx="{cx:.1}" cy="{cy:.1}" r="4.5"/>"#)
         }
         Marker::Square => {
             format!(
                 r#"<rect class="mark f{slot}" x="{:.1}" y="{:.1}" width="8" height="8" rx="1"/>"#,
                 cx - 4.0,
                 cy - 4.0
-            ) + "\n"
+            )
         }
         Marker::Diamond => {
             format!(
@@ -1294,7 +1311,7 @@ fn marker(shape: Marker, cx: f64, cy: f64, slot: usize) -> String {
                 cy + 5.5,
                 cx - 5.5,
                 cy
-            ) + "\n"
+            )
         }
         Marker::Triangle => {
             format!(
@@ -1305,7 +1322,7 @@ fn marker(shape: Marker, cx: f64, cy: f64, slot: usize) -> String {
                 cy + 4.0,
                 cx - 5.0,
                 cy + 4.0
-            ) + "\n"
+            )
         }
     }
 }
@@ -1316,7 +1333,7 @@ fn csv_fields(line: &str) -> Vec<String> {
     for c in line.chars() {
         match c {
             '"' => quoted = !quoted,
-            ',' if !quoted => fields.push(std::mem::take(&mut field)),
+            ',' if !quoted => fields.push(mem::take(&mut field)),
             c => field.push(c),
         }
     }
@@ -1325,8 +1342,8 @@ fn csv_fields(line: &str) -> Vec<String> {
 }
 
 /// The rows of a CSV written by an earlier run.
-fn read_csv(path: &std::path::Path) -> Vec<Measurement> {
-    let text = std::fs::read_to_string(path).expect("run the benchmark first, without --chart");
+fn read_csv(path: &Path) -> Vec<Measurement> {
+    let text = fs::read_to_string(path).expect("run the benchmark first, without --chart");
     let workloads = [
         "motor × motor",
         "motor applied to a point",
@@ -1339,7 +1356,7 @@ fn read_csv(path: &std::path::Path) -> Vec<Measurement> {
         .skip(1)
         .filter_map(|line| {
             let fields = csv_fields(line);
-            let number = |f: &String| f.parse::<f64>().ok();
+            let number = |f: &String| -> Option<f64> { f.parse().ok() };
             let [
                 workload,
                 implementation,
@@ -1366,21 +1383,21 @@ fn read_csv(path: &std::path::Path) -> Vec<Measurement> {
 }
 
 fn main() {
-    let csv_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let csv_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("gpu_bench.csv");
-    if std::env::args().any(|a| a == "--chart") {
+    if env::args().any(|a| a == "--chart") {
         let rows = read_csv(&csv_path);
         let mut sizes: Vec<usize> = rows.iter().map(|r| r.n).collect();
         sizes.sort_unstable();
         sizes.dedup();
-        std::fs::write(csv_path.with_extension("svg"), chart(&rows, &sizes))
+        fs::write(csv_path.with_extension("svg"), chart(&rows, &sizes))
             .expect("target/ is writable");
         return;
     }
-    let quick = std::env::args().any(|a| a == "--quick");
-    let cpu_only = std::env::args().any(|a| a == "--cpu");
-    let only_18d = std::env::args().any(|a| a == "--18d");
+    let quick = env::args().any(|a| a == "--quick");
+    let cpu_only = env::args().any(|a| a == "--cpu");
+    let only_18d = env::args().any(|a| a == "--18d");
     let sizes: Vec<usize> = SIZES
         .iter()
         .copied()
@@ -1389,12 +1406,12 @@ fn main() {
 
     let cpu = format!(
         "CPU: {} ({} threads, SIMD backend on {})",
-        std::env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "unknown".into()),
+        env::var("PROCESSOR_IDENTIFIER").unwrap_or_else(|_| "unknown".into()),
         rayon::current_num_threads(),
         SimdBackend::default().instruction_set(),
     );
     let gpu = |mode| {
-        GpuBackend::with_options(GpuOptions {
+        GpuBackend::try_new_with_options(GpuOptions {
             min_batch: 0,
             mode,
             ..GpuOptions::default()
@@ -1411,7 +1428,7 @@ fn main() {
         (specialised, interpreted) = (gpu(ShaderMode::Specialized), gpu(ShaderMode::Interpreted));
         // Every 7D to 18D plan on the tree kernel, however small.
         tree = Some(
-            GpuBackend::with_options(GpuOptions {
+            GpuBackend::try_new_with_options(GpuOptions {
                 min_batch: 0,
                 max_specialized_entries: 0,
                 ..GpuOptions::default()
@@ -1428,7 +1445,8 @@ fn main() {
         vec![("specialised", &specialised), ("interpreted", &interpreted)]
     };
     let mut rows = Vec::new();
-    for &n in sizes.iter().filter(|_| !only_18d) {
+    let pga_sizes: &[usize] = if only_18d { &[] } else { &sizes };
+    for &n in pga_sizes {
         eprintln!("n = {n}");
         pga_workloads(n, &gpus, hand_written.as_ref(), &mut rows);
         other_algebras(n, &gpus, &mut rows);
@@ -1461,7 +1479,7 @@ fn main() {
     // Tables: million elements per second with data in place, one column per batch size.
     let mut workloads: Vec<&str> = rows.iter().map(|r| r.workload).collect();
     workloads.dedup();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     workloads.retain(|w| seen.insert(*w));
     for workload in workloads {
         println!("## {workload}: million elements per second, data in place\n");
@@ -1469,7 +1487,8 @@ fn main() {
         println!("| implementation |{header}");
         println!("|---|{}", "---:|".repeat(sizes.len()));
         let mut names: Vec<&str> = Vec::new();
-        for r in rows.iter().filter(|r| r.workload == workload) {
+        let workload_rows = rows.iter().filter(|r| r.workload == workload);
+        for r in workload_rows {
             if !names.contains(&r.implementation.as_str()) {
                 names.push(&r.implementation);
             }
@@ -1504,10 +1523,10 @@ fn main() {
         );
         println!("|---|---|---:|---:|---:|");
         let largest = *sizes.last().expect("a size");
-        for r in rows
+        let measured = rows
             .iter()
-            .filter(|r| r.n == largest && r.end_to_end.is_some())
-        {
+            .filter(|r| r.n == largest && r.end_to_end.is_some());
+        for r in measured {
             println!(
                 "| {} | {} | {} | {:.2} | {} |",
                 r.workload,
@@ -1537,12 +1556,12 @@ fn main() {
         );
     }
     let path = csv_path;
-    std::fs::write(&path, csv).expect("target/ is writable");
+    fs::write(&path, csv).expect("target/ is writable");
     eprintln!("wrote {}", path.display());
     if cpu_only {
         return;
     }
     let path = path.with_extension("svg");
-    std::fs::write(&path, chart(&rows, &sizes)).expect("target/ is writable");
+    fs::write(&path, chart(&rows, &sizes)).expect("target/ is writable");
     eprintln!("wrote {}", path.display());
 }

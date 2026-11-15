@@ -6,6 +6,8 @@
 //! its terms, so an 18D rotor on vectors keeping grade 1 is an 18 × 18 matrix in place of 7,974
 //! terms.
 
+use std::mem;
+
 use super::{EntryOf, PlanEntry, PlanTerm, ProductPlan, Sandwich, Slot};
 use crate::blade::BladeSet;
 use crate::coefficient::Coefficient;
@@ -143,10 +145,7 @@ impl<T: Coefficient> Row<T> {
         self.touched.sort_unstable();
         for &slot in &self.touched {
             let slot_index = slot as usize;
-            entries.push((
-                slot,
-                std::mem::replace(&mut self.sums[slot_index], T::zero()),
-            ));
+            entries.push((slot, mem::replace(&mut self.sums[slot_index], T::zero())));
             self.seen[slot_index] = false;
         }
         self.touched.clear();

@@ -1,21 +1,23 @@
 //! Parsing tests: metric strings, basis blade strings and runtime-metric multivector strings,
 //! including the exact error variant for every rejected input.
 
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use seagrass_math::{BladeIndex, Dyn3, Dyn4, Dyn6, MetricError, Multivector, ParseError};
 
 /// Stored blades as `(blade index, coefficient)` pairs, in iteration order.
 ///
 /// Accepts anything whose `into_iter()` yields `(BladeIndex, &T)` (`&mv`, `mv.grade_iter(..)`).
-macro_rules! blades {
-    ($blades:expr) => {
-        $blades
-            .into_iter()
-            .map(|(index, c)| (index.bits(), *c))
-            .collect::<Vec<_>>()
-    };
+fn blades<'items, T: Copy + 'items>(
+    items: impl IntoIterator<Item = (BladeIndex, &'items T)>,
+) -> Vec<(u32, T)> {
+    items
+        .into_iter()
+        .map(|(index, c)| (index.bits(), *c))
+        .collect()
 }
 
-/// Expected `blades!` output for a multivector that stores every blade of its algebra
+/// Expected [`blades`] output for a multivector that stores every blade of its algebra
 /// (a basis blade set with all bits set): blade `i` holds `coefficients[i]`.
 fn dense(coefficients: &[f32]) -> Vec<(u32, f32)> {
     (0..).zip(coefficients.iter().copied()).collect()
@@ -44,13 +46,13 @@ mod metric {
         for (input, (p, q, r)) in cases {
             assert_eq!(
                 Dyn3::from_str(input).unwrap(),
-                Dyn3::new(p, q, r).unwrap(),
+                Dyn3::try_new(p, q, r).unwrap(),
                 "{input:?}"
             );
         }
         assert_eq!(
             Dyn6::from_str("1, 2, 3").unwrap(),
-            Dyn6::new(1, 2, 3).unwrap()
+            Dyn6::try_new(1, 2, 3).unwrap()
         );
     }
 
@@ -78,7 +80,7 @@ mod basis_blade {
         let cases = [("3e12", (3, 3_f32)), ("3e5", (16, 3_f32))];
         for (input, expected) in cases {
             let a = Multivector::<f32, Dyn6>::from_str(&format!("6>{input}")).unwrap();
-            assert_eq!(blades!(&a), [expected], "{input:?}");
+            assert_eq!(blades(&a), [expected], "{input:?}");
         }
     }
 
@@ -118,27 +120,27 @@ mod custom_metric {
         let a =
             Multivector::<f32, Dyn3>::from_str("3>1 + e1 + 2e2 + 3e12 + 4e3 + 5e13 + 6e23 + 7e123")
                 .unwrap();
-        assert_eq!(a.metric(), Dyn3::new(3, 0, 0).unwrap());
+        assert_eq!(a.metric(), Dyn3::try_new(3, 0, 0).unwrap());
         assert_eq!(
-            blades!(&a),
+            blades(&a),
             dense(&[1_f32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
         );
 
         let cases = [
             (
                 "2,2>1 - e1 + 2e2 - 3e12 + 4e3 - 5e13 + 6e23 - 7e123 + 8e4 - 9e14 + 10e24 - 11e124 + 12e34 - 13e134 + 14e234 - 15e1234",
-                Dyn4::new(2, 2, 0).unwrap(),
+                Dyn4::try_new(2, 2, 0).unwrap(),
             ),
             (
                 "0,0,4>1 - e1 + 2e2 - 3e12 + 4e3 - 5e13 + 6e23 - 7e123 + 8e4 - 9e14 + 10e24 - 11e124 + 12e34 - 13e134 + 14e234 - 15e1234",
-                Dyn4::new(0, 0, 4).unwrap(),
+                Dyn4::try_new(0, 0, 4).unwrap(),
             ),
         ];
         for (input, metric) in cases {
             let a = Multivector::<f32, Dyn4>::from_str(input).unwrap();
             assert_eq!(a.metric(), metric, "{input:?}");
             assert_eq!(
-                blades!(&a),
+                blades(&a),
                 dense(&[
                     1_f32, -1.0, 2.0, -3.0, 4.0, -5.0, 6.0, -7.0, 8.0, -9.0, 10.0, -11.0, 12.0,
                     -13.0, 14.0, -15.0

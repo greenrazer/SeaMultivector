@@ -1,5 +1,9 @@
-use super::*;
+//! The exponential.
 
+use crate::coefficient;
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 use crate::traits::GeometricProduct;
 
 impl<T: Coefficient, M: Metric> Multivector<T, M> {
@@ -20,7 +24,10 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Multivector, Pga3};
     ///
     /// // A screw motion: rotation and translation about the same axis.
     /// let screw = Multivector::<f64, Pga3>::from_str("-0.5e12 + 2e34").unwrap();
@@ -49,7 +56,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
             };
         }
 
-        let half = constant::<T>(0.5);
+        let half = coefficient::constant::<T>(0.5);
         let mut l1 = self
             .coefficients
             .iter()
@@ -63,12 +70,12 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 
         let mut power = scaled.geometric_product(&scaled);
         let mut out = &scaled + T::one();
-        out += &(&power / constant::<T>(2.0));
+        out += &(&power / coefficient::constant::<T>(2.0));
         let mut factorial = 2.0;
         for n in 3..=14 {
             factorial *= f64::from(n);
             power = power.geometric_product(&scaled);
-            out += &(&power / constant::<T>(factorial));
+            out += &(&power / coefficient::constant::<T>(factorial));
         }
 
         for _ in 0..squarings {
@@ -81,10 +88,11 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blade::{BladeIndex, BladeSet};
     use crate::metric::Dyn18;
 
     fn euclid18() -> Dyn18 {
-        Dyn18::new(18, 0, 0).unwrap()
+        Dyn18::try_new(18, 0, 0).unwrap()
     }
 
     /// The plane e(2k-1) e(2k) of an 18D algebra, k from 1 to 9.

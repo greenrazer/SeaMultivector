@@ -1,5 +1,9 @@
-use super::*;
+//! The right contraction.
 
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+use crate::plan::Op;
 use crate::traits::RightContraction;
 
 impl<T: Coefficient, M: Metric> RightContraction for Multivector<T, M> {

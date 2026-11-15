@@ -1,0 +1,7 @@
+# Leaf modules are named after their primary item (Google Rust style guide, "Name source files and
+# leaf modules after the primary user-defined item"), so a private leaf can share its parent's name,
+# as `metric::metric` holds the `Metric` trait.
+allow-private-module-inception = true
+
+# `expect` over `unwrap` in library code ("Prefer expect over unwrap"); tests may panic freely.
+allow-unwrap-in-tests = true

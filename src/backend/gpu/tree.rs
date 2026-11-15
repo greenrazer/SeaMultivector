@@ -8,12 +8,12 @@
 //! 32 per load and handed out with `subgroupShuffle` when the adapter runs 32-wide subgroups, and
 //! one at a time with the next one prefetched otherwise.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use super::staged::{Inputs, Reduction, group};
-use super::{ROWS, TILE, WORKGROUP, bindings};
-use crate::plan::tree_plan::{LeafPlan, LeafPlanKey, TreePlan};
+use super::shaders::{self, ROWS, TILE, WORKGROUP};
+use super::staged::{self, Inputs, Reduction};
+use crate::plan::{LeafPlan, LeafPlanKey, TreePlan};
 
 /// The most leaf plans one shader holds: a task names its leaf plan with 10 bits.
 pub(super) const MAX_LEAF_PLANS: usize = 1 << 10;
@@ -28,8 +28,8 @@ pub(super) struct Library {
 
 impl Library {
     /// Whether the leaf plans of all of `plans` fit together within [`MAX_LEAF_PLANS`].
-    pub(super) fn fits<'a>(&self, plans: impl IntoIterator<Item = &'a TreePlan>) -> bool {
-        let missing: std::collections::HashSet<LeafPlanKey> = plans
+    pub(super) fn fits<'plans>(&self, plans: impl IntoIterator<Item = &'plans TreePlan>) -> bool {
+        let missing: HashSet<LeafPlanKey> = plans
             .into_iter()
             .flat_map(|plan| &plan.leaf_plans)
             .map(|p| p.key)
@@ -198,7 +198,7 @@ pub(super) fn layout(plan: &TreePlan, ids: &[u32], outputs: u32, budget: u32) ->
         }
     }
     let inputs: Vec<Inputs> = units.iter().map(|u| u.inputs.clone()).collect();
-    let groups = group(&inputs, budget);
+    let groups = staged::group(&inputs, budget);
 
     let header = 5;
     let groups_at = header;
@@ -426,7 +426,9 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) groups: v
 
 /// The bindings of the tree kernel, whose plan is an array of `u32`.
 fn bindings_u32() -> String {
-    bindings(false) + "@group(0) @binding(3) var<storage, read> plan: array<u32>;\n"
+    let mut s = shaders::bindings(/* with_plan= */ false);
+    s.push_str("@group(0) @binding(3) var<storage, read> plan: array<u32>;\n");
+    s
 }
 
 #[cfg(test)]
@@ -496,7 +498,7 @@ mod tests {
         let first = library.ids(&plan).unwrap();
         assert_eq!(library.plans.len(), plan.leaf_plans.len());
         assert_eq!(library.ids(&plan).unwrap(), first);
-        let source = shader(&library.plans, 384, true);
+        let source = shader(&library.plans, 384, /* subgroups= */ true);
         assert!(source.contains("case 13u"));
         assert!(!b.is_empty());
     }

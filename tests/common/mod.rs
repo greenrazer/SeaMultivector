@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 
 use proptest::prelude::*;
-use seagrass_math::prelude::*;
+use seagrass_math::{BladeIndex, Coefficient, Kind, Metric, Multivector, Typed};
 
 /// Tolerance for computed `f64` results.
 pub(crate) const TOL_F64: f64 = 1e-12;

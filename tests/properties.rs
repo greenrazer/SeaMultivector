@@ -6,9 +6,12 @@
 
 mod common;
 
-use common::{Dense, DenseArray, assert_close, assert_sparse_close_in, sparse_blades};
+use std::fmt::Write as _;
+use std::str::FromStr;
+
+use common::{Dense, DenseArray};
 use proptest::prelude::*;
-use seagrass_math::prelude::*;
+use seagrass_math::{BladeIndex, Dyn3, Dyn4, Dyn5, Dyn6, Dyn15, Dyn16, Dyn17, Dyn18, Multivector};
 
 /// Products of three values with coefficients up to 2 accumulate rounding of about 1e-14 relative
 /// to their largest coefficient; 1e-12 leaves room without hiding a sign error (which is O(1)).
@@ -31,7 +34,7 @@ fn to_source(signature: &str, coefficients: &[f64]) -> String {
         } else {
             format!("e{vectors}")
         };
-        out.push_str(&format!(" {sign} {}{name}", c.abs()));
+        let _ = write!(out, " {sign} {}{name}", c.abs());
     }
     out
 }
@@ -89,7 +92,7 @@ macro_rules! identities {
                 for blade in 0..1 << $dim {
                     let b = basis_blade(blade);
                     if $r == 0 {
-                        assert_close(&b.undual(), &(&b * &pseudoscalar), TOL);
+                        common::assert_close(&b.undual(), &(&b * &pseudoscalar), TOL);
                     } else {
                         assert_eq!(b.dual(), b.right_complemented(), "blade {blade}");
                     }
@@ -100,7 +103,7 @@ macro_rules! identities {
                 #[test]
                 fn geometric_product_is_associative(a in sparse($dim), b in sparse($dim), c in sparse($dim)) {
                     let (a, b, c) = (mv(&a), mv(&b), mv(&c));
-                    assert_close(&(&(&a * &b) * &c), &(&a * &(&b * &c)), TOL);
+                    common::assert_close(&(&(&a * &b) * &c), &(&a * &(&b * &c)), TOL);
                 }
 
                 #[test]
@@ -108,7 +111,7 @@ macro_rules! identities {
                     let (a, b) = (mv(&a), mv(&b));
                     let lhs = (&a * &b).reversed();
                     let rhs = &b.reversed() * &a.reversed();
-                    assert_close(&lhs, &rhs, TOL);
+                    common::assert_close(&lhs, &rhs, TOL);
                 }
 
                 #[test]
@@ -136,7 +139,7 @@ macro_rules! identities {
                         .sum();
                     let mut expected = [0.0; 64];
                     expected[0] = form;
-                    assert_close(&DenseArray(square.dense()), &DenseArray(expected), TOL);
+                    common::assert_close(&DenseArray(square.dense()), &DenseArray(expected), TOL);
                 }
             }
         }
@@ -167,7 +170,7 @@ macro_rules! high_identities {
             type Value = Multivector<f64, $metric>;
 
             fn metric() -> $metric {
-                <$metric>::new($p, $q, $r).unwrap()
+                <$metric>::try_new($p, $q, $r).unwrap()
             }
 
             fn mv(blades: &[(BladeIndex, f64)]) -> Value {
@@ -193,7 +196,7 @@ macro_rules! high_identities {
                     let b = basis_blade(blade);
                     if $r == 0 {
                         let product = &b * &basis_blade(PSEUDOSCALAR);
-                        assert_sparse_close_in(&b.undual(), &product, TOL, "");
+                        common::assert_sparse_close_in(&b.undual(), &product, TOL, "");
                     } else {
                         prop_assert_eq!(b.dual(), b.right_complemented());
                     }
@@ -201,26 +204,26 @@ macro_rules! high_identities {
 
                 #[test]
                 fn geometric_product_is_associative(
-                    a in sparse_blades($dim, 8),
-                    b in sparse_blades($dim, 8),
-                    c in sparse_blades($dim, 8),
+                    a in common::sparse_blades($dim, 8),
+                    b in common::sparse_blades($dim, 8),
+                    c in common::sparse_blades($dim, 8),
                 ) {
                     let (a, b, c) = (mv(&a), mv(&b), mv(&c));
-                    assert_sparse_close_in(&(&(&a * &b) * &c), &(&a * &(&b * &c)), TOL, "");
+                    common::assert_sparse_close_in(&(&(&a * &b) * &c), &(&a * &(&b * &c)), TOL, "");
                 }
 
                 #[test]
                 fn reverse_of_product_is_product_of_reverses_swapped(
-                    a in sparse_blades($dim, 8),
-                    b in sparse_blades($dim, 8),
+                    a in common::sparse_blades($dim, 8),
+                    b in common::sparse_blades($dim, 8),
                 ) {
                     let (a, b) = (mv(&a), mv(&b));
                     let rhs = &b.reversed() * &a.reversed();
-                    assert_sparse_close_in(&(&a * &b).reversed(), &rhs, TOL, "");
+                    common::assert_sparse_close_in(&(&a * &b).reversed(), &rhs, TOL, "");
                 }
 
                 #[test]
-                fn undual_inverts_dual(a in sparse_blades($dim, 8)) {
+                fn undual_inverts_dual(a in common::sparse_blades($dim, 8)) {
                     let a = mv(&a);
                     prop_assert_eq!(a.dual().undual(), a);
                 }
@@ -228,7 +231,7 @@ macro_rules! high_identities {
                 /// Every stored blade is written, zeros included, in the numbered form above e9.
                 #[test]
                 fn display_round_trips_through_parsing(
-                    a in sparse_blades($dim, 8),
+                    a in common::sparse_blades($dim, 8),
                     zero in 0..1_u32 << $dim,
                 ) {
                     let mut a = mv(&a);
@@ -246,7 +249,7 @@ macro_rules! high_identities {
                         .enumerate()
                         .map(|(k, c)| if k < $p { c * c } else if k < $p + $q { -c * c } else { 0.0 })
                         .sum();
-                    assert_sparse_close_in(&(&x * &x), &Value::from_scalar(metric(), form), TOL, "");
+                    common::assert_sparse_close_in(&(&x * &x), &Value::from_scalar(metric(), form), TOL, "");
                 }
             }
         }

@@ -3,8 +3,12 @@
 //! operands have different metrics.
 
 use std::fmt::Debug;
+use std::str::FromStr;
 
-use seagrass_math::prelude::*;
+use seagrass_math::{
+    BladeIndex, Dyn3, Dyn4, Dyn5, Dyn6, GeometricProduct, InnerProduct, LeftContraction,
+    Multivector, OuterProduct, RegressiveProduct, RightContraction, ScalarProduct,
+};
 
 type Mv3 = Multivector<f32, Dyn3>;
 type Mv4 = Multivector<f32, Dyn4>;
@@ -27,28 +31,29 @@ where
     M: FromStr,
     M::Err: Debug,
 {
-    M::from_str(s).unwrap()
+    M::from_str(s).expect("a valid multivector literal")
 }
 
 /// Stored blades as `(blade index, coefficient)` pairs, in iteration order.
 ///
 /// Accepts anything whose `into_iter()` yields `(BladeIndex, &T)` (`&mv`, `mv.grade_iter(..)`).
-macro_rules! blades {
-    ($blades:expr) => {
-        $blades
-            .into_iter()
-            .map(|(index, c)| (index.bits(), *c))
-            .collect::<Vec<_>>()
-    };
+fn blades<'items, T: Copy + 'items>(
+    items: impl IntoIterator<Item = (BladeIndex, &'items T)>,
+) -> Vec<(u32, T)> {
+    items
+        .into_iter()
+        .map(|(index, c)| (index.bits(), *c))
+        .collect()
 }
 
-/// Expected `blades!` output, written as blade strings such as `"3e12"`.
-fn expected_blades(blades: &[&str]) -> Vec<(u32, f32)> {
-    blades
+/// Expected [`blades`] output, written as blade strings such as `"3e12"`.
+fn expected_blades(terms: &[&str]) -> Vec<(u32, f32)> {
+    terms
         .iter()
         .map(|s| {
-            let blade = Multivector::<f32, Dyn6>::from_str(&format!("6>{s}")).unwrap();
-            blades!(&blade)[0]
+            let blade = Multivector::<f32, Dyn6>::from_str(&format!("6>{s}"))
+                .expect("a valid multivector literal");
+            blades(&blade)[0]
         })
         .collect()
 }
@@ -99,7 +104,7 @@ mod custom_metric {
     fn iter_yields_every_stored_blade_in_index_order() {
         let a: Mv4 = mv(&format!("4>{DENSE_4D}"));
         assert_eq!(
-            blades!(a.iter()),
+            blades(a.iter()),
             expected_blades(&[
                 "1", "1e1", "2e2", "3e12", "4e3", "5e13", "6e23", "7e123", "8e4", "9e14", "10e24",
                 "11e124", "12e34", "13e134", "14e234", "15e1234",
@@ -119,7 +124,7 @@ mod custom_metric {
         ];
         for (grade, expected) in cases {
             assert_eq!(
-                blades!(a.grade_iter(grade)),
+                blades(a.grade_iter(grade)),
                 expected_blades(expected),
                 "grade {grade}"
             );
@@ -165,29 +170,29 @@ mod custom_metric {
     fn exp_of_bivector_matches_expected() {
         let cases = [
             (
-                blades!(&mv::<Mv3>("2,1>e12 + 2e13 + 3e23").exp()),
-                blades!(&mv::<Mv3>(
-                    "2,1>15.989522934 +4.6067419052e12 +9.2134838104e13 +13.8202257156e23"
+                blades(&mv::<Mv3>("2,1>e12 + 2e13 + 3e23").exp()),
+                blades(&mv::<Mv3>(
+                    "2,1>15.989522934 +4.6067419052e12 +9.2134838104e13 +13.8202257156e23",
                 )),
                 1e-6,
             ),
             (
-                blades!(&mv::<Mv5>("4,1>-e15 +4e25+e45 -e35").exp()),
-                blades!(&mv::<Mv5>(
-                    "4,1>39.0919036865 -8.9653635025e15 +35.86145401e25 -8.9653635025e35 +8.9653635025e45"
+                blades(&mv::<Mv5>("4,1>-e15 +4e25+e45 -e35").exp()),
+                blades(&mv::<Mv5>(
+                    "4,1>39.0919036865 -8.9653635025e15 +35.86145401e25 -8.9653635025e35 +8.9653635025e45",
                 )),
                 1e-5,
             ),
             (
-                blades!(&mv::<Mv4>("3,0,1>e12 + 2e13 + 3e23").exp()),
-                blades!(&mv::<Mv4>(
-                    "3,0,1>-0.8252990842 -0.1509213299e12 -0.3018426597e13 -0.4527639747e23"
+                blades(&mv::<Mv4>("3,0,1>e12 + 2e13 + 3e23").exp()),
+                blades(&mv::<Mv4>(
+                    "3,0,1>-0.8252990842 -0.1509213299e12 -0.3018426597e13 -0.4527639747e23",
                 )),
                 1e-6,
             ),
             (
-                blades!(&mv::<Mv4>("3,0,1>4e14 + 5e24 + 6e34").exp()),
-                blades!(&mv::<Mv4>("3,0,1>1 +4e14 +5e24 +6e34")),
+                blades(&mv::<Mv4>("3,0,1>4e14 + 5e24 + 6e34").exp()),
+                blades(&mv::<Mv4>("3,0,1>1 +4e14 +5e24 +6e34")),
                 1e-6,
             ),
         ];
@@ -216,7 +221,7 @@ mod custom_metric {
             let out: Mv4 = mv(
                 "3,0,1>0.084215194 +0.67372155e4 +0.084215194e1 +0.168430388e2 +0.3368607759e3 +0.7579367e14 +0.84215194e24 +1.0105823e34 +0.252645582e12 +0.4210759699e13 +0.5052911639e23 +0.9263671e124 +1.0947975e134 +1.1790127e234 +0.5895063e123 +1.2632279e1234",
             );
-            assert_blades_near(&blades!(&a.normalized()), &blades!(&out), 1e-7);
+            assert_blades_near(&blades(&a.normalized()), &blades(&out), 1e-7);
         }
 
         #[test]
@@ -226,7 +231,7 @@ mod custom_metric {
                 "3,1,0>0.0322916843 +0.0322916843e1 +0.0645833686e2 +0.1291667372e3 +0.2583334744e4 +0.0968750492e12 +0.1614584178e13 +0.290625155e14 +0.1937500983e23 +0.3229168355e24 +0.3875001967e34 +0.22604178e123 +0.3552085161e124 +0.41979188e134 +0.4520835876e234 +0.48437524e1234",
             );
             a.normalize();
-            assert_blades_near(&blades!(&a), &blades!(&out), 1e-7);
+            assert_blades_near(&blades(&a), &blades(&out), 1e-7);
         }
     }
 }

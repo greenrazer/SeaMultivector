@@ -1,8 +1,6 @@
-//! Sets of basis blades: the interface every multivector needs, and the word tricks that compute
-//! the product structure of 3D to 6D algebras.
+//! The blade sets of 3D to 6D algebras, one machine word each, with the word tricks that compute
+//! the structure of a product.
 
-use std::fmt::Debug;
-use std::hash::Hash;
 use std::ops::{
     BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Not, Shl, ShlAssign, Shr,
     ShrAssign,
@@ -11,219 +9,12 @@ use std::rc::Rc;
 
 use smallvec::SmallVec;
 
-use super::tables::{self, GRADE_SETS};
-use super::{BladeIndex, Grades};
+use super::{BladeIndex, BladeSet, Grades, sealed, tables};
 use crate::coefficient::Coefficient;
 use crate::error::PlanError;
-use crate::metric::{ProductConstants, pseudoscalar_inverse_negative};
-use crate::plan::tree_plan::TreePlan;
-use crate::plan::{Caches, Op, ProductPlan};
-use crate::typed::{Even, Kind, Odd};
-
-/// The crate's side of a blade set: the slot width of its plans, its structure as a plan-cache
-/// key, its plan caches and its planner, and the sign masks of the unary operations.
-///
-/// The trait is `pub` inside a module the crate does not export, so it can be a supertrait of
-/// [`BladeSet`] without being nameable outside the crate, which seals [`BladeSet`].
-pub(crate) mod sealed {
-    use super::*;
-    use crate::plan::Slot;
-
-    /// Which complement or dual [`Sealed::negate_complement`] applies the signs of.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum Complement {
-        /// The right complement r of x, with `r ^ x = I`.
-        Right,
-        /// The left complement l of x, with `x ^ l = I`.
-        Left,
-        /// The dual `x * I⁻¹` (`inverse == false`) or the undual `x * I`, for a metric without
-        /// null vectors.
-        Dual {
-            /// Whether this is the undual.
-            inverse: bool,
-        },
-    }
-
-    /// See the [module docs](self).
-    pub trait Sealed: Sized {
-        /// The slot type of this set's plans: `u8` for words, `u32` for trees.
-        type Slot: Slot;
-        /// The structure as a plan-cache key: the word itself, or a tree's words.
-        type Key: Clone + Eq + Hash + Debug;
-
-        /// The structure as a key.
-        fn key(&self) -> Self::Key;
-
-        /// Whether `key` is this structure's key, without building one.
-        fn matches_key(&self, key: &Self::Key) -> bool;
-
-        /// A key as words, for keys that cannot be generic over the set type.
-        fn key_words(key: &Self::Key) -> SmallVec<[u64; 1]>;
-
-        /// Runs `run` with this thread's plan caches for this set type.
-        fn with_caches<R>(run: impl FnOnce(&Caches<Self>) -> R) -> R;
-
-        /// The plan of `op` for operands with these blades, in the metric `signature`, keeping
-        /// the output blades whose grade is in `kept`.
-        ///
-        /// # Errors
-        ///
-        /// [`PlanError::TooLarge`] if the plan would have more entries than the cap.
-        fn plan_product(
-            op: Op,
-            kept: Grades,
-            signature: [u8; 3],
-            lhs: &Self,
-            rhs: &Self,
-        ) -> Result<ProductPlan<Self>, PlanError>;
-
-        /// The set of the given indices, which are ascending and distinct.
-        fn from_sorted(indices: impl IntoIterator<Item = BladeIndex>) -> Self;
-
-        /// Whether the set holds `index`, which is a blade of the algebra: unlike
-        /// [`BladeSet::has`], it does not check that.
-        fn has_in_algebra(&self, index: BladeIndex) -> bool;
-
-        /// Negates the coefficients, stored in this set's order, of the blades whose grade is in
-        /// `grades`.
-        fn negate_grades<T: Coefficient>(&self, coefficients: &mut [T], grades: Grades);
-
-        /// Negates the coefficients of a value storing this set, which is a bit-reversed set, where
-        /// `complement` negates them in the metric `signature`.
-        fn negate_complement<T: Coefficient>(
-            &self,
-            coefficients: &mut [T],
-            complement: Complement,
-            signature: [u8; 3],
-        );
-
-        /// The cached tree form of the plan of `op` keeping the grades `kept`, which only trees
-        /// have.
-        ///
-        /// # Errors
-        ///
-        /// [`PlanError::TooLarge`] if the flat plan would pass the entry cap.
-        fn tree_plan(
-            op: Op,
-            kept: Grades,
-            signature: [u8; 3],
-            lhs: &Self,
-            rhs: &Self,
-        ) -> Option<Result<Rc<TreePlan>, PlanError>>;
-
-        /// The cached tree form of the second product of the sandwich `M X reverse(M)` run as two
-        /// products, which only trees have: `(M X) reverse(M)` for M X with blades `middle`,
-        /// with M's reverse folded into its signs, keeping the grades `kept` and computing only
-        /// the sandwich's `output` blades, which merged terms may have left fewer than the
-        /// product's.
-        ///
-        /// # Errors
-        ///
-        /// [`PlanError::TooLarge`] if the flat plan would pass the entry cap.
-        fn sandwich_tree_plan(
-            kept: Grades,
-            signature: [u8; 3],
-            versor_and_operand: (&Self, &Self),
-            middle_and_output: (&Self, &Self),
-        ) -> Option<Result<Rc<TreePlan>, PlanError>>;
-
-        /// The scalar part of the geometric product of `a` (with blades `lhs`) and `b` (with
-        /// blades `rhs`), summed in ascending blade order.
-        fn scalar_product<T: Coefficient>(
-            lhs: &Self,
-            a: &[T],
-            rhs: &Self,
-            b: &[T],
-            signature: [u8; 3],
-        ) -> T;
-
-        /// The scalar part of `x * reverse(x)` for a value with these blades and `coefficients`.
-        fn norm_squared<T: Coefficient>(&self, coefficients: &[T], signature: [u8; 3]) -> T;
-    }
-}
-
-/// A set of basis blades of one algebra.
-///
-/// Implemented for `u8` (3D, 8 blades), `u16` (4D), `u32` (5D) and `u64` (6D), which are bitsets
-/// with bit i set when the set holds the blade with [`BladeIndex`] i, and for
-/// [`BladeTree<N>`](crate::BladeTree), a tree of such words for 7 to 18 dimensions. This is the
-/// interface every multivector needs: membership, coefficient slots, iteration in index order,
-/// set operations and selection by grade. The bitsets add the masks and bit tricks of
-/// [`WordSet`]. The trait cannot be implemented outside the crate.
-///
-/// # Examples
-///
-/// ```
-/// use seagrass_math::{BladeIndex, BladeSet, Grades};
-///
-/// // {1, e12, e3} in 3D.
-/// let set = 0b0001_1001_u8;
-/// assert!(set.has(BladeIndex::E12));
-/// assert_eq!(set.count_below(BladeIndex::E3), 2); // e3's coefficient is in slot 2
-/// assert_eq!(set.select(Grades::only(2)), 0b1000);
-/// ```
-pub trait BladeSet:
-    Clone + Eq + Ord + Hash + Debug + Default + Send + Sync + 'static + sealed::Sealed
-{
-    /// The number of basis vectors, 3 to 18.
-    const DIM: u8;
-    /// The number of basis blades, 2^`DIM`.
-    const BLADES: u32;
-
-    /// The grade parity the dual and the regressive product add: [`Even`] in even dimensions,
-    /// [`Odd`] in odd ones.
-    type Parity: Kind;
-
-    /// Iterator over the blades of a set, lowest index first.
-    type Blades<'a>: Iterator<Item = BladeIndex> + ExactSizeIterator + Clone
-    where
-        Self: 'a;
-
-    /// The set holding only the scalar blade.
-    fn scalar() -> Self;
-
-    /// The set holding only `index`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `index` uses a basis vector beyond the algebra's dimension.
-    fn from_index(index: BladeIndex) -> Self;
-
-    /// Whether the set holds `index`.
-    fn has(&self, index: BladeIndex) -> bool;
-
-    /// Whether the set is empty.
-    fn is_empty(&self) -> bool;
-
-    /// The number of blades in the set.
-    fn count_ones(&self) -> u32;
-
-    /// The number of blades in the set with index below `index`, which is the coefficient slot of
-    /// `index` in a multivector with these blades.
-    fn count_below(&self, index: BladeIndex) -> u32;
-
-    /// The blades in ascending order.
-    fn iter(&self) -> Self::Blades<'_>;
-
-    /// The blades of either set.
-    fn union(&self, other: &Self) -> Self;
-
-    /// The blades of both sets.
-    fn intersection(&self, other: &Self) -> Self;
-
-    /// The blades of `self` that `other` does not hold.
-    fn difference(&self, other: &Self) -> Self;
-
-    /// Every blade i replaced by its complement 2^n - 1 - i, which reverses the order of the
-    /// blades.
-    fn reverse_bits(&self) -> Self;
-
-    /// The blades whose grade is in `grades`.
-    fn select(&self, grades: Grades) -> Self;
-
-    /// Whether the set holds a blade whose grade is in `grades`.
-    fn has_any(&self, grades: Grades) -> bool;
-}
+use crate::metric::{self, ProductConstants};
+use crate::plan::{Caches, Op, ProductPlan, TreePlan};
+use crate::typed::{Even, Odd};
 
 /// A set of blades of a 3D to 6D algebra as one machine word, with the sign masks of the algebra
 /// and the bit tricks that find which blade pairs of two multivectors land on each output blade.
@@ -291,18 +82,23 @@ pub trait WordSet:
     const REORDER: [Self; 7];
 
     /// The index of the lowest blade in the set; `BLADES` when the set is empty.
+    #[must_use]
     fn trailing_zeros(self) -> u32;
     /// The low `BLADES` bits of a 6D mask.
+    #[must_use]
     fn from_u64(bits: u64) -> Self;
     /// The bits as a `u64`.
+    #[must_use]
     fn to_u64(self) -> u64;
     /// The blades with index below `index`.
+    #[must_use]
     fn below(index: BladeIndex) -> Self;
 
     /// The blades of a set of grades 0 to 6.
     #[inline]
+    #[must_use]
     fn of_grades(grades: Grades) -> Self {
-        Self::from_u64(GRADE_SETS[grades.low_seven()])
+        Self::from_u64(tables::GRADE_SETS[grades.low_seven()])
     }
 
     /// Multiplies every blade in the set by basis vector e(`vector`), ignoring signs.
@@ -316,6 +112,7 @@ pub trait WordSet:
     ///
     /// Panics if `vector` is 0.
     #[inline]
+    #[must_use]
     fn times_vector(self, vector: u8) -> Self {
         assert_ne!(vector, 0, "basis vectors are numbered from 1");
         let contains = Self::CONTAINS[vector as usize];
@@ -328,6 +125,7 @@ pub trait WordSet:
     /// Built by doubling: start from {1} and, for each vector at bit k of `index`, add a copy of
     /// the set shifted by 2^k, which adds that vector to every blade so far.
     #[inline]
+    #[must_use]
     fn sub_blades(index: BladeIndex) -> Self {
         let mut out = Self::SCALAR;
         for position in index.positions() {
@@ -338,6 +136,7 @@ pub trait WordSet:
 
     /// The blades that contain none of the vectors of `index`.
     #[inline]
+    #[must_use]
     fn without_any(index: BladeIndex) -> Self {
         let mut out = Self::ALL;
         for position in index.positions() {
@@ -348,6 +147,7 @@ pub trait WordSet:
 
     /// The blades that contain every vector of `index`.
     #[inline]
+    #[must_use]
     fn with_all(index: BladeIndex) -> Self {
         let mut out = Self::ALL;
         for position in index.positions() {
@@ -359,6 +159,7 @@ pub trait WordSet:
     /// For output blade `output`, the left blades x whose pair (x, x XOR `output`) has a
     /// negative reordering sign.
     #[inline]
+    #[must_use]
     fn reorder_signs(output: BladeIndex) -> Self {
         let mut out = Self::REVERSE_SIGNS;
         for position in output.positions() {
@@ -371,6 +172,7 @@ pub trait WordSet:
     /// every negative vector outside `output` lies in both blades of the pair when it lies in x,
     /// and squares to -1.
     #[inline]
+    #[must_use]
     fn metric_signs(output: BladeIndex, negative_vectors: BladeIndex) -> Self {
         let squared = !output & negative_vectors;
         let mut out = Self::EMPTY;
@@ -382,12 +184,14 @@ pub trait WordSet:
 
     /// The full sign mask of the pairs landing on `output`: reordering and metric signs.
     #[inline]
+    #[must_use]
     fn product_signs(output: BladeIndex, negative_vectors: BladeIndex) -> Self {
         Self::reorder_signs(output) ^ Self::metric_signs(output, negative_vectors)
     }
 
     /// The sign mask for the dual (`inverse == false`) or undual in a metric without null vectors.
     #[inline]
+    #[must_use]
     fn dual_signs(
         inverse: bool,
         pseudoscalar_inverse_negative: bool,
@@ -406,6 +210,7 @@ pub trait WordSet:
     /// The blades of the product structure of a blade set with one blade `index` on its left,
     /// skipping pairs that share a null vector (one numbered above `non_null`).
     #[inline]
+    #[must_use]
     fn geometric_structure_blade(self, index: BladeIndex, non_null: u8) -> Self {
         let mut out = self;
         for position in index.positions() {
@@ -420,6 +225,7 @@ pub trait WordSet:
 
     /// The blades the geometric product of two sets can produce.
     #[inline]
+    #[must_use]
     fn geometric_structure(self, rhs: Self, non_null: u8) -> Self {
         let mut out = Self::EMPTY;
         for index in self.iter() {
@@ -430,6 +236,7 @@ pub trait WordSet:
 
     /// The blades `index ⌋ y` can produce for y in this set.
     #[inline]
+    #[must_use]
     fn left_contraction_structure_blade(self, index: BladeIndex, non_null: u8) -> Self {
         if index.has_vector_above(non_null) {
             return Self::EMPTY;
@@ -443,6 +250,7 @@ pub trait WordSet:
 
     /// The blades the left contraction of two sets can produce.
     #[inline]
+    #[must_use]
     fn left_contraction_structure(self, rhs: Self, non_null: u8) -> Self {
         let mut out = Self::EMPTY;
         for index in self.iter() {
@@ -453,12 +261,14 @@ pub trait WordSet:
 
     /// The blades the right contraction of two sets can produce.
     #[inline]
+    #[must_use]
     fn right_contraction_structure(self, rhs: Self, non_null: u8) -> Self {
         rhs.left_contraction_structure(self, non_null)
     }
 
     /// The blades the inner product (left plus right contraction) of two sets can produce.
     #[inline]
+    #[must_use]
     fn inner_structure(self, rhs: Self, non_null: u8) -> Self {
         self.left_contraction_structure(rhs, non_null)
             | self.right_contraction_structure(rhs, non_null)
@@ -466,6 +276,7 @@ pub trait WordSet:
 
     /// The blades `index ∧ y` can produce for y in this set.
     #[inline]
+    #[must_use]
     fn outer_structure_blade(self, index: BladeIndex) -> Self {
         let mut out = self << index.bits();
         for position in index.positions() {
@@ -476,6 +287,7 @@ pub trait WordSet:
 
     /// The blades the outer product of two sets can produce.
     #[inline]
+    #[must_use]
     fn outer_structure(self, rhs: Self) -> Self {
         let mut out = Self::EMPTY;
         for index in self.iter() {
@@ -491,6 +303,7 @@ pub trait WordSet:
     /// Multiplying the set by `output` moves each partner onto x; ANDing with the sub-blades of
     /// `output | non_null` drops pairs that share a null vector.
     #[inline]
+    #[must_use]
     fn geometric_pairs(self, output: BladeIndex, non_null: BladeIndex) -> Self {
         let mut out = self;
         for position in output.positions() {
@@ -503,6 +316,7 @@ pub trait WordSet:
     ///
     /// Every partner is `x + output`, so one right shift by `output` lines them all up.
     #[inline]
+    #[must_use]
     fn left_contraction_pairs(self, output: BladeIndex, non_null: BladeIndex) -> Self {
         let shifted = (self >> output.bits()) & Self::without_any(output);
         shifted & Self::sub_blades(output | non_null)
@@ -510,6 +324,7 @@ pub trait WordSet:
 
     /// The left blades x whose pair `x ⌊ (x - output)` is in the set and does not vanish.
     #[inline]
+    #[must_use]
     fn right_contraction_pairs(self, output: BladeIndex, non_null: BladeIndex) -> Self {
         let shifted = (self << output.bits()) & Self::with_all(output);
         shifted & Self::sub_blades(output | non_null)
@@ -521,6 +336,7 @@ pub trait WordSet:
     /// Reversal sends y to `MAX - y`, which turns the reflection `y = output - x` into a right
     /// shift by `MAX - output`.
     #[inline]
+    #[must_use]
     fn outer_pairs(self, output: BladeIndex) -> Self {
         let max = Self::BLADES - 1;
         (self >> (max - output.bits())) & Self::sub_blades(output)
@@ -560,7 +376,7 @@ macro_rules! impl_word_set {
             const BLADES: u32 = <$ty>::BITS;
 
             type Parity = $parity;
-            type Blades<'a> = SetBlades<$ty>;
+            type Blades<'set> = SetBlades<$ty>;
 
             #[inline]
             fn scalar() -> Self {
@@ -641,10 +457,10 @@ macro_rules! impl_word_set {
             const RIGHT_COMPLEMENT_SIGNS: Self = tables::right_complement_signs($dim) as $ty;
             const LEFT_COMPLEMENT_SIGNS: Self = tables::left_complement_signs($dim) as $ty;
             const DUAL_SIGNS: Self = tables::dual_signs($dim) as $ty;
-            const GRADE: [Self; 7] = truncate!($ty, tables::GRADE, false);
-            const CONTAINS: [Self; 7] = truncate!($ty, tables::CONTAINS, false);
-            const EXCLUDES: [Self; 7] = truncate!($ty, tables::CONTAINS, true);
-            const REORDER: [Self; 7] = truncate!($ty, tables::REORDER, false);
+            const GRADE: [Self; 7] = truncate!($ty, tables::GRADE, /* complement= */ false);
+            const CONTAINS: [Self; 7] = truncate!($ty, tables::CONTAINS, /* complement= */ false);
+            const EXCLUDES: [Self; 7] = truncate!($ty, tables::CONTAINS, /* complement= */ true);
+            const REORDER: [Self; 7] = truncate!($ty, tables::REORDER, /* complement= */ false);
 
             #[inline]
             fn trailing_zeros(self) -> u32 {
@@ -758,7 +574,7 @@ macro_rules! impl_word_set {
                     sealed::Complement::Left => Self::LEFT_COMPLEMENT_SIGNS,
                     sealed::Complement::Dual { inverse } => Self::dual_signs(
                         inverse,
-                        pseudoscalar_inverse_negative(signature),
+                        metric::pseudoscalar_inverse_negative(signature),
                         ProductConstants::from_signature(signature).negative,
                     ),
                 };
@@ -822,6 +638,7 @@ impl_word_set! {
 /// assert_eq!(blades, [BladeIndex::SCALAR, BladeIndex::E12, BladeIndex::E23]);
 /// ```
 #[derive(Debug, Clone)]
+#[must_use = "iterators are lazy and do nothing unless consumed"]
 pub struct SetBlades<W>(W);
 
 impl<W: WordSet> Iterator for SetBlades<W> {

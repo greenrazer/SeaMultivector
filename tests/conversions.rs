@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{TOL_F64, assert_close};
-use nalgebra::{Isometry3, Translation3, UnitDualQuaternion, UnitQuaternion};
-use seagrass_math::prelude::*;
+use common::TOL_F64;
+use nalgebra::{Isometry3, Matrix4, Translation3, UnitDualQuaternion, UnitQuaternion, Vector3};
+use seagrass_math::{Motor, Multivector, Pga3, TransformationMatrices};
 
 /// A few rigid motions as homogeneous matrices: rotation, translation, and both.
 fn motions() -> Vec<Matrix4<f64>> {
@@ -50,14 +50,15 @@ fn dual_quaternion_round_trips_through_nalgebra_isometries() {
 fn matrix_round_trips_through_a_motor() {
     for m in motions() {
         let motor = Motor::<f64, Pga3>::from(m);
-        let (forward, inverse) = motor.to_homogeneous_transformation_matrices();
+        let TransformationMatrices { forward, inverse } =
+            motor.to_homogeneous_transformation_matrices();
         assert!((forward - m).norm() < 1e-12, "{m}");
         assert!(
             (forward * inverse - Matrix4::identity()).norm() < 1e-12,
             "{m}"
         );
         let again = Motor::<f64, Pga3>::from(forward);
-        assert_close(&again, &motor.quaternion_angle_positivized(), TOL_F64);
+        common::assert_close(&again, &motor.quaternion_angle_positivized(), TOL_F64);
     }
 }
 
@@ -70,7 +71,7 @@ fn applying_the_motor_matches_multiplying_by_its_matrix() {
             Vector3::new(1.0, -2.0, 0.5),
             Vector3::new(-3.0, 4.0, 7.0),
         ] {
-            let moved = &motor / Multivector::<f64, Pga3>::new_point(p.x, p.y, p.z);
+            let moved = motor.apply(&Multivector::<f64, Pga3>::new_point(p.x, p.y, p.z));
             let expected = (m * p.push(1.0)).xyz();
             assert!(
                 (moved.point_to_euclidean() - expected).norm() < 1e-12,

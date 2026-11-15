@@ -5,11 +5,15 @@ use std::ops::{
     SubAssign,
 };
 
-use super::*;
+use super::kind::{DimensionParity, Even, Kind, KindMul, ProductKind};
+use super::typed::Typed;
+use crate::coefficient::Coefficient;
 use crate::macros::{binary_operator, forward_assign};
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 use crate::traits::{
     GeometricProduct, InnerProduct, LeftContraction, OuterProduct, RegressiveProduct,
-    RightContraction,
+    RightContraction, SandwichProduct, ScalarProduct,
 };
 
 /// A product whose kind follows [`KindMul`], plus its mixed forms with plain multivectors.
@@ -18,7 +22,7 @@ macro_rules! typed_product {
         impl<T: Coefficient, M: Metric, K1: KindMul<K2>, K2: Kind> $Trait<Typed<T, M, K2>>
             for Typed<T, M, K1>
         {
-            type Output = Typed<T, M, Product<K1, K2>>;
+            type Output = Typed<T, M, ProductKind<K1, K2>>;
 
             fn $method(&self, rhs: &Typed<T, M, K2>) -> Self::Output {
                 Typed::wrap(self.inner.$method(&rhs.inner))
@@ -43,7 +47,7 @@ macro_rules! typed_product {
 
         binary_operator!([T: Coefficient, M: Metric, K1: KindMul<K2>, K2: Kind] $Op::$op(
             a: Typed<T, M, K1>, b: Typed<T, M, K2>
-        ) -> Typed<T, M, Product<K1, K2>> {
+        ) -> Typed<T, M, ProductKind<K1, K2>> {
             a.$method(b)
         });
         binary_operator!([T: Coefficient, M: Metric, K: Kind] $Op::$op(
@@ -66,7 +70,7 @@ typed_product!(LeftContraction::left_contraction, Shl::shl);
 typed_product!(RightContraction::right_contraction, Shr::shr);
 
 /// The kind of a regressive product: grade r + s - n has the parity of r + s + n.
-type Regressive<K1, K2, M> = Product<Product<K1, K2>, DimensionParity<M>>;
+type Regressive<K1, K2, M> = ProductKind<ProductKind<K1, K2>, DimensionParity<M>>;
 
 impl<T, M, K1, K2> RegressiveProduct<Typed<T, M, K2>> for Typed<T, M, K1>
 where
@@ -74,7 +78,7 @@ where
     M: Metric,
     K1: KindMul<K2>,
     K2: Kind,
-    Product<K1, K2>: KindMul<DimensionParity<M>>,
+    ProductKind<K1, K2>: KindMul<DimensionParity<M>>,
 {
     type Output = Typed<T, M, Regressive<K1, K2, M>>;
 
@@ -109,7 +113,7 @@ macro_rules! regressive_operator {
             M: Metric,
             K1: KindMul<K2>,
             K2: Kind,
-            Product<K1, K2>: KindMul<DimensionParity<M>>,
+            ProductKind<K1, K2>: KindMul<DimensionParity<M>>,
         {
             type Output = Typed<T, M, Regressive<K1, K2, M>>;
 
@@ -187,17 +191,6 @@ impl<T: Coefficient, M: Metric, K: Kind> SandwichProduct<Multivector<T, M>> for 
         self.inner.sandwich_product(x)
     }
 }
-
-binary_operator!([T: Coefficient, M: Metric, K1: Kind, K2: Kind] Div::div(
-    m: Typed<T, M, K1>, x: Typed<T, M, K2>
-) -> Typed<T, M, K2> {
-    m.sandwich_product(x)
-});
-binary_operator!([T: Coefficient, M: Metric, K: Kind] Div::div(
-    m: Typed<T, M, K>, x: Multivector<T, M>
-) -> Multivector<T, M> {
-    m.sandwich_product(x)
-});
 
 // Sums: a sum of two values of the same kind keeps the kind; anything else is a multivector.
 
@@ -304,7 +297,7 @@ impl<T: Coefficient, M: Metric, K: Kind> Neg for Typed<T, M, K> {
 }
 
 impl<T: Coefficient, M: Metric, K: KindMul<DimensionParity<M>>> Not for &Typed<T, M, K> {
-    type Output = Typed<T, M, Product<K, DimensionParity<M>>>;
+    type Output = Typed<T, M, ProductKind<K, DimensionParity<M>>>;
 
     /// The [dual](Typed::dual).
     fn not(self) -> Self::Output {
@@ -313,7 +306,7 @@ impl<T: Coefficient, M: Metric, K: KindMul<DimensionParity<M>>> Not for &Typed<T
 }
 
 impl<T: Coefficient, M: Metric, K: KindMul<DimensionParity<M>>> Not for Typed<T, M, K> {
-    type Output = Typed<T, M, Product<K, DimensionParity<M>>>;
+    type Output = Typed<T, M, ProductKind<K, DimensionParity<M>>>;
 
     /// The [dual](Typed::dual).
     fn not(self) -> Self::Output {

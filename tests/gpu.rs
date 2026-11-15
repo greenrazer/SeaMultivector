@@ -5,13 +5,18 @@
 //! guarantees and without subgroups, the limits of the most constrained adapters.
 #![cfg(feature = "gpu")]
 
-use seagrass_math::prelude::*;
-use seagrass_math::{BladeSet, BladeTree, Dynamic, WordSet};
+use std::env;
+
+use nalgebra::Vector3;
+use seagrass_math::{
+    Backend, Batch, BladeIndex, BladeSet, BladeTree, CpuBackend, Dynamic, GpuBackend, GpuOptions,
+    Grades, Metric, Motor, Pga3, Product, ShaderMode, WordSet,
+};
 
 /// The options every test starts from: every batch on the device, however small, and the
 /// smallest limits when `SEAGRASS_GPU_TEST_LIMITS` is set.
 fn base_options() -> GpuOptions {
-    let limited = std::env::var_os("SEAGRASS_GPU_TEST_LIMITS").is_some();
+    let limited = env::var_os("SEAGRASS_GPU_TEST_LIMITS").is_some();
     GpuOptions {
         min_batch: 0,
         workgroup_memory: limited.then_some(16 << 10),
@@ -30,7 +35,7 @@ fn gpu(mode: ShaderMode) -> Option<GpuBackend> {
 
 /// A backend with `options`, or `None` with a message saying why the test is skipped.
 fn open(options: GpuOptions) -> Option<GpuBackend> {
-    match GpuBackend::with_options(options) {
+    match GpuBackend::try_new_with_options(options) {
         Ok(gpu) => Some(gpu),
         Err(err) => {
             // A skipped test must say so; there is no other channel for it.
@@ -55,7 +60,8 @@ impl Values {
         let planes = (0..blades.count_ones() as usize * len)
             .map(|_| (self.next() % 4001) as f32 / 1000.0 - 2.0)
             .collect();
-        Batch::from_planes(metric, blades, len, planes).unwrap()
+        Batch::from_planes(metric, blades, len, planes)
+            .expect("one plane of coefficients per stored blade")
     }
 }
 
@@ -211,7 +217,8 @@ fn random_structures<B: WordSet>(gpu: &GpuBackend, seed: u64) {
     let mut values = Values(seed);
     let dim = B::DIM;
     for p in (0..=dim).step_by(2) {
-        let metric = Dynamic::<B>::new(p, dim - p - u8::from(p < dim), u8::from(p < dim)).unwrap();
+        let metric = Dynamic::<B>::try_new(p, dim - p - u8::from(p < dim), u8::from(p < dim))
+            .expect("a signature of the set's dimension");
         for case in 0..3 {
             let (lhs, rhs) = (B::from_u64(values.next()), B::from_u64(values.next()));
             let (a, b) = (
@@ -262,7 +269,7 @@ fn dense_6d_operands_reach_the_staging_maximum() {
         return;
     };
     let mut values = Values(11);
-    let metric = Dynamic::<u64>::new(4, 1, 1).unwrap();
+    let metric = Dynamic::<u64>::try_new(4, 1, 1).unwrap();
     // More than three tiles, not a multiple of one.
     let len = 100;
     let (a, b) = (
@@ -309,7 +316,7 @@ fn configurations() -> Vec<(&'static str, GpuBackend)> {
         ..options.clone()
     };
     let cases = [
-        ("whole-plan shaders", base.clone()),
+        ("whole-plan shaders", base),
         ("tree kernel", tree.clone()),
         (
             "tree kernel without subgroups",
@@ -338,7 +345,7 @@ fn configurations() -> Vec<(&'static str, GpuBackend)> {
     ];
     let mut out = Vec::new();
     for (name, options) in cases {
-        match GpuBackend::with_options(options) {
+        match GpuBackend::try_new_with_options(options) {
             Ok(gpu) => out.push((name, gpu)),
             Err(err) => eprintln!("skipping {name}: {err}"),
         }
@@ -380,7 +387,7 @@ where
     let dim = B::DIM;
     let (vectors, bivectors) = (grade::<B>(1), grade::<B>(2));
     for (p, q, r) in [(dim - 1, 1, 0), (dim - 2, 1, 1)] {
-        let metric = Dynamic::<B>::new(p, q, r).unwrap();
+        let metric = Dynamic::<B>::try_new(p, q, r).expect("a signature of the set's dimension");
         let rotor = blades::<B>(&mut values, 2, 6).intersection(&B::scalar().union(&bivectors));
         let sparse: (B, B) = (blades(&mut values, 3, 10), blades(&mut values, 3, 10));
         let cases = [
@@ -451,7 +458,7 @@ fn products_in_10d_and_18d_match_the_cpu_on_every_kernel() {
 #[test]
 fn rotor_sandwiches_in_18d_match_the_cpu_on_every_kernel() {
     let mut values = Values(23);
-    let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+    let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
     let (vectors, bivectors) = (grade::<BladeTree<18>>(1), grade::<BladeTree<18>>(2));
     let rotors = BladeTree::<18>::scalar().union(&bivectors);
     let len = 40;
@@ -520,10 +527,10 @@ fn split_batches_match_the_cpu() {
         let Some(gpu) = open(options) else { continue };
         let mut values = Values(31);
         // Dense 6D values, 64 planes: 128 elements per 32 KiB buffer, so 300 make three.
-        let metric = Dynamic::<u64>::new(4, 1, 1).unwrap();
+        let metric = Dynamic::<u64>::try_new(4, 1, 1).unwrap();
         let (a, b) = (
             values.batch(metric, u64::MAX, 300),
-            values.batch(metric, 0x0000_FFFF_0000_FFFF, 300),
+            values.batch(metric, 0x0000_ffff_0000_ffff, 300),
         );
         let (ga, gb) = (gpu.upload(&a), gpu.upload(&b));
         for op in [Product::Geometric, Product::Inner] {
@@ -543,7 +550,7 @@ fn split_batches_match_the_cpu() {
 
         // 18D bivectors in buffers of 32 elements, vectors in one, their product in buffers of
         // 8, and that times the vectors in buffers of 2.
-        let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+        let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
         let (bivectors, vectors) = (
             values.batch(metric, grade(2), 100),
             values.batch(metric, grade(1), 100),
@@ -604,7 +611,7 @@ fn trivector_products_split_their_widest_outputs_at_16_kib() {
             },
         ),
     ];
-    let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+    let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
     let mut values = Values(37);
     let (a, b) = (
         values.batch(metric, grade(3), 40),
@@ -635,7 +642,7 @@ fn a_million_18d_bivector_vector_products_match_the_cpu() {
     }) else {
         return;
     };
-    let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+    let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
     let len = 1 << 20;
     let mut values = Values(41);
     let (a, b) = (
@@ -681,7 +688,7 @@ fn chained_products_stay_on_the_device_and_match_the_cpu() {
 
     let (gsteps, gpoints) = (gpu.upload(&steps), gpu.upload(&points));
     let mut gmotors = gpu.upload(&motors);
-    let (mut cmotors, mut cpoints) = (motors, points.clone());
+    let (mut cmotors, mut cpoints) = (motors, points);
     for _ in 0..10 {
         gmotors = gpu.product(Product::Geometric, &gsteps, &gmotors);
         cmotors = steps.geometric_product(&cmotors);
@@ -700,7 +707,9 @@ fn chained_products_stay_on_the_device_and_match_the_cpu() {
 
 #[test]
 fn small_batches_stay_on_the_cpu() {
-    let Ok(gpu) = GpuBackend::new() else { return };
+    let Ok(gpu) = GpuBackend::try_new() else {
+        return;
+    };
     let points = Batch::<f32, Pga3>::from_points(&[Vector3::new(1.0, 2.0, 3.0)]);
     let uploaded = gpu.upload(&points);
     assert!(!uploaded.is_on_device());

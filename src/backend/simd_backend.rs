@@ -28,7 +28,8 @@ use crate::plan::{BySign, PlanEntry, PlanTerm, ProductPlan, SandwichPlan, Slot};
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use nalgebra::Vector3;
+/// use seagrass_math::{Backend, Batch, Motor, Pga3, SimdBackend};
 ///
 /// let motor = Motor::<f32, Pga3>::new_translation_motor(1.0, 0.0, 0.0);
 /// let motors = Batch::from_values(Pga3::default(), &[motor]);
@@ -45,6 +46,7 @@ pub struct SimdBackend {
 
 impl SimdBackend {
     /// A backend that runs on the calling thread.
+    #[must_use]
     pub fn single_threaded() -> Self {
         Self {
             level: Level::new(),
@@ -54,6 +56,7 @@ impl SimdBackend {
 
     /// A backend that splits batches across all cores. Without the `rayon` feature it runs on the
     /// calling thread.
+    #[must_use]
     pub fn parallel() -> Self {
         Self {
             level: Level::new(),
@@ -62,6 +65,7 @@ impl SimdBackend {
     }
 
     /// The name of the instruction set the backend runs on, such as `"AVX2"` or `"NEON"`.
+    #[must_use]
     pub fn instruction_set(&self) -> &'static str {
         match self.level {
             #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -396,11 +400,11 @@ fn product_groups<S: Simd, T: Lanes, E: PlanEntry>(
     let width = PRODUCT_GROUP * lanes;
     for ([negative, positive], out) in plan.outputs().zip(out.iter_mut()) {
         let out = &mut out[at..][..elements.len()];
-        for (start, out) in elements
+        let groups = elements
             .clone()
             .step_by(width)
-            .zip(out.chunks_exact_mut(width))
-        {
+            .zip(out.chunks_exact_mut(width));
+        for (start, out) in groups {
             let mut sums = [T::Vector::<S>::splat(simd, T::zero()); PRODUCT_GROUP];
             add_products(simd, &mut sums, negative, inputs, start);
             for sum in &mut sums {
@@ -450,11 +454,11 @@ fn sandwich_groups<S: Simd, T: Lanes, B: BladeSet>(
     let zero = T::Vector::<S>::splat(simd, T::zero());
     for (terms, out) in plan.outputs().zip(out.iter_mut()) {
         let out = &mut out[at..][..elements.len()];
-        for (start, out) in elements
+        let groups = elements
             .clone()
             .step_by(width)
-            .zip(out.chunks_exact_mut(width))
-        {
+            .zip(out.chunks_exact_mut(width));
+        for (start, out) in groups {
             let (mut plus, mut minus) = ([zero; SANDWICH_GROUP], [zero; SANDWICH_GROUP]);
             for term in terms {
                 let factors = (
@@ -617,7 +621,7 @@ mod tests {
         };
         for p in (0..=dim).step_by(step) {
             let metric =
-                Dynamic::<B>::new(p, dim - p - u8::from(p < dim), u8::from(p < dim)).unwrap();
+                Dynamic::<B>::try_new(p, dim - p - u8::from(p < dim), u8::from(p < dim)).unwrap();
             // A batch shorter than one group, one that ends partway through a group, and one
             // longer than a rayon chunk.
             for &len in lens {
@@ -663,7 +667,7 @@ mod tests {
     #[test]
     fn empty_batches_and_empty_structures() {
         let backend = SimdBackend::default();
-        let metric = Dynamic::<u16>::new(3, 0, 1).unwrap();
+        let metric = Dynamic::<u16>::try_new(3, 0, 1).unwrap();
         let empty = Batch::<f32, _>::zeros(metric, 0x9669, 0);
         assert!(backend.sandwich(&empty, &empty).is_empty());
         // No stored blades: every product has an empty structure, at every length.

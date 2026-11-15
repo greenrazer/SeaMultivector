@@ -1,19 +1,25 @@
 //! Error types.
 
 use std::error::Error;
-use std::fmt;
+use std::fmt::{self, Display, Formatter};
+
+use crate::blade::BladeIndex;
 
 /// Why a multivector could not be parsed from a string.
 ///
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Dyn3, Multivector, ParseError};
 ///
 /// let err = Multivector::<f64, Dyn3>::from_str("3>e31").unwrap_err();
 /// assert_eq!(err, ParseError::InvalidBasisVectorOrdering);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub enum ParseError {
     /// A coefficient is not a number.
     InvalidBasisBladeCoefficient,
@@ -48,8 +54,8 @@ pub enum ParseError {
     },
 }
 
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for ParseError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidBasisBladeCoefficient => f.write_str("coefficient is not a number"),
             Self::InvalidBasisBladeIndex => f.write_str("blade `e` has no basis vectors"),
@@ -95,11 +101,13 @@ impl From<MetricError> for ParseError {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use seagrass_math::{Dyn4, MetricError};
 ///
-/// assert_eq!(Dyn4::new(3, 0, 0).unwrap_err(), MetricError::WrongDimension { expected: 4, found: 3 });
+/// assert_eq!(Dyn4::try_new(3, 0, 0).unwrap_err(), MetricError::WrongDimension { expected: 4, found: 3 });
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub enum MetricError {
     /// The signature is empty.
     MissingNumPositive,
@@ -120,8 +128,8 @@ pub enum MetricError {
     },
 }
 
-impl fmt::Display for MetricError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for MetricError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingNumPositive => f.write_str("empty signature"),
             Self::InvalidNumPositive => f.write_str("count of positive vectors is not a number"),
@@ -142,19 +150,23 @@ impl Error for MetricError {}
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{KindError, Motor, Multivector, Pga3};
 ///
 /// let vector = Multivector::<f64, Pga3>::from_str("e1").unwrap();
 /// assert_eq!(Motor::try_from(vector).unwrap_err(), KindError::WrongParity);
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub enum KindError {
     /// The value stores a blade whose grade parity the kind excludes.
     WrongParity,
 }
 
-impl fmt::Display for KindError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for KindError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str("multivector stores blades of the wrong grade parity for this kind")
     }
 }
@@ -166,22 +178,24 @@ impl Error for KindError {}
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use seagrass_math::{BladeError, BladeIndex, Multivector, Pga3};
 ///
 /// let err = Multivector::<f64, Pga3>::from_blades(Pga3::default(), [(BladeIndex::E12345, 1.0)]);
 /// assert_eq!(err.unwrap_err(), BladeError::OutOfRange { index: BladeIndex::E12345 });
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub enum BladeError {
     /// The blade uses a basis vector beyond the algebra's dimension.
     OutOfRange {
         /// The offending blade.
-        index: crate::BladeIndex,
+        index: BladeIndex,
     },
     /// A value stores a blade that a [`Batch`](crate::Batch) does not.
     NotStored {
         /// The blade the batch does not store.
-        index: crate::BladeIndex,
+        index: BladeIndex,
     },
     /// The number of coefficients differs from the number of blades in the bitset.
     CoefficientCount {
@@ -192,8 +206,8 @@ pub enum BladeError {
     },
 }
 
-impl fmt::Display for BladeError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for BladeError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange { index } => write!(f, "blade {index} is outside the algebra"),
             Self::NotStored { index } => write!(f, "blade {index} is not stored by the batch"),
@@ -225,7 +239,9 @@ impl Error for BladeError {}
 ///     "the product needs 33554432 plan entries, more than the cap of 16777216"
 /// );
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
 pub enum PlanError {
     /// The plan would have more multiply-adds than the cap.
     TooLarge {
@@ -236,8 +252,8 @@ pub enum PlanError {
     },
 }
 
-impl fmt::Display for PlanError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Display for PlanError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge { entries, cap } => write!(
                 f,
@@ -248,3 +264,25 @@ impl fmt::Display for PlanError {
 }
 
 impl Error for PlanError {}
+
+/// Why no GPU backend could be created.
+#[cfg(feature = "gpu")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[must_use]
+#[non_exhaustive]
+pub enum GpuError {
+    /// No backend offered an adapter and a device; the messages say why each failed.
+    Unavailable(Vec<String>),
+}
+
+#[cfg(feature = "gpu")]
+impl Display for GpuError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(reasons) => write!(f, "no GPU available: {}", reasons.join("; ")),
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
+impl Error for GpuError {}

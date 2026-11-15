@@ -1,7 +1,13 @@
 //! Code written against 0.1 keeps compiling through the deprecated aliases and method names.
 #![allow(deprecated)] // The point of this file is to use the deprecated names.
 
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use nalgebra::Vector3;
+use seagrass_math::{
+    Dyn3, MetricError, ParseError, ParseMetricError, ParseMultivectorError, SeaBasisBladeIndexLow,
+    SeaFlectorPGA3D, SeaMotorPGA3D, SeaMultivector3D, SeaMultivector4D, SeaMultivectorPGA3D,
+};
 
 #[test]
 fn runtime_metric_aliases_and_renamed_methods_still_work() {
@@ -26,7 +32,7 @@ fn runtime_metric_aliases_and_renamed_methods_still_work() {
 fn pga3d_aliases_still_work() {
     let motor = SeaMotorPGA3D::new_translation_motor(1.0, 2.0, 3.0);
     let point: SeaFlectorPGA3D<f64> = SeaMultivectorPGA3D::new_point(0.0, 0.0, 0.0);
-    let moved = &motor / &point;
+    let moved = motor.apply(&point);
     assert_eq!(moved.point_to_euclidean(), Vector3::new(1.0, 2.0, 3.0));
     assert_eq!(motor.inverse().reversion_conjugated(), motor);
 }

@@ -1,13 +1,20 @@
-use super::*;
+//! Iteration over the stored blades of a multivector and their coefficients.
 
 use std::iter::Zip;
 use std::slice;
 
+use crate::blade::{BladeIndex, BladeSet};
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+
 /// Iterator over the stored blades of a multivector and their coefficients.
-pub type Iter<'a, T, B> = Zip<<B as BladeSet>::Blades<'a>, slice::Iter<'a, T>>;
+pub type Iter<'multivector, T, B> =
+    Zip<<B as BladeSet>::Blades<'multivector>, slice::Iter<'multivector, T>>;
 
 /// Iterator over the stored blades of a multivector and their coefficients, mutably.
-pub type IterMut<'a, T, B> = Zip<<B as BladeSet>::Blades<'a>, slice::IterMut<'a, T>>;
+pub type IterMut<'multivector, T, B> =
+    Zip<<B as BladeSet>::Blades<'multivector>, slice::IterMut<'multivector, T>>;
 
 impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// The stored blades and their coefficients, in blade-index order.
@@ -15,7 +22,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{BladeIndex, Euclid3, Multivector};
     ///
     /// let a = Multivector::<f64, Euclid3>::from_str("2 + 3e12").unwrap();
     /// let blades: Vec<_> = a.iter().map(|(index, c)| (index, *c)).collect();
@@ -57,18 +66,18 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     }
 }
 
-impl<'a, T: Coefficient, M: Metric> IntoIterator for &'a Multivector<T, M> {
-    type Item = (BladeIndex, &'a T);
-    type IntoIter = Iter<'a, T, M::Bits>;
+impl<'multivector, T: Coefficient, M: Metric> IntoIterator for &'multivector Multivector<T, M> {
+    type Item = (BladeIndex, &'multivector T);
+    type IntoIter = Iter<'multivector, T, M::Bits>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl<'a, T: Coefficient, M: Metric> IntoIterator for &'a mut Multivector<T, M> {
-    type Item = (BladeIndex, &'a mut T);
-    type IntoIter = IterMut<'a, T, M::Bits>;
+impl<'multivector, T: Coefficient, M: Metric> IntoIterator for &'multivector mut Multivector<T, M> {
+    type Item = (BladeIndex, &'multivector mut T);
+    type IntoIter = IterMut<'multivector, T, M::Bits>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()

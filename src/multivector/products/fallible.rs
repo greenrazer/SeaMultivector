@@ -1,7 +1,11 @@
-use super::*;
+//! Products and sandwiches that return the planner's error instead of panicking.
 
 use crate::batch::Product;
+use crate::blade::Grades;
+use crate::coefficient::Coefficient;
 use crate::error::PlanError;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 /// Products that return the planner's error instead of panicking.
 ///
@@ -22,7 +26,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Euclid3, Multivector, Product};
     ///
     /// let a = Multivector::<f64, Euclid3>::from_str("e1 + 2e2").unwrap();
     /// let b = Multivector::<f64, Euclid3>::from_str("e3").unwrap();
@@ -46,7 +52,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Euclid3, Multivector};
     ///
     /// let rotor = Multivector::<f64, Euclid3>::from_str("0.6 + 0.8e12").unwrap();
     /// let x = Multivector::<f64, Euclid3>::from_str("e1").unwrap();
@@ -60,14 +68,14 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blade::BladeTree;
+    use crate::blade::{BladeIndex, BladeTree};
     use crate::metric::Dynamic;
     use crate::plan::ENTRY_CAP;
 
     /// An 18D value of 65 full leaves: 4,160 blades, whose square has 65² · 4,096 pairs, more
     /// than the cap.
     fn dense() -> Multivector<f64, Dynamic<BladeTree<18>>> {
-        let metric = Dynamic::new(18, 0, 0).unwrap();
+        let metric = Dynamic::try_new(18, 0, 0).unwrap();
         let blades = (0..65_u32)
             .flat_map(|leaf| (0..64).map(move |k| (BladeIndex::new(leaf << 6 | k), 1.0)));
         Multivector::from_blades(metric, blades).unwrap()

@@ -5,8 +5,9 @@
 //! along with the coefficients.
 
 use std::fmt::Debug;
+use std::str::FromStr;
 
-use seagrass_math::prelude::*;
+use seagrass_math::{BladeIndex, Dyn3, Dyn4, Dyn5, Dyn6, Multivector, ParseError};
 
 type Mv3 = Multivector<f32, Dyn3>;
 type Mv4 = Multivector<f32, Dyn4>;
@@ -76,7 +77,7 @@ where
 
 /// Collects `(blade index, coefficient)` pairs in iteration order. The blade index is the
 /// bitmask of its basis vectors: e1 = 1, e2 = 2, e3 = 4, e4 = 8, so e12 = 3, e134 = 13.
-fn blades<'a>(items: impl IntoIterator<Item = (BladeIndex, &'a f32)>) -> Vec<(u32, f32)> {
+fn blades<'items>(items: impl IntoIterator<Item = (BladeIndex, &'items f32)>) -> Vec<(u32, f32)> {
     items
         .into_iter()
         .map(|(index, c)| (index.bits(), *c))
@@ -88,7 +89,8 @@ fn expected_blades(terms: &[&str]) -> Vec<(u32, f32)> {
     terms
         .iter()
         .map(|term| {
-            let blade = Multivector::<f32, Dyn6>::from_str(&format!("6>{term}")).unwrap();
+            let blade = Multivector::<f32, Dyn6>::from_str(&format!("6>{term}"))
+                .expect("a valid multivector literal");
             blades(&blade)[0]
         })
         .collect()

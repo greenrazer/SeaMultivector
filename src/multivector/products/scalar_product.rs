@@ -1,5 +1,9 @@
-use super::*;
+//! The scalar product: the scalar part of the geometric product.
 
+use crate::blade::sealed::Sealed;
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 use crate::traits::ScalarProduct;
 
 impl<T: Coefficient, M: Metric> ScalarProduct for Multivector<T, M> {

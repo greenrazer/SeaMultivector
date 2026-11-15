@@ -7,13 +7,14 @@
 //! along the second dispatch dimension. An output whose inputs alone do not fit is cut by input
 //! into pieces that write partial sums, which a second pass adds up.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fmt::Write as _;
+use std::ops::Range;
 
-use super::{ROWS, TILE, WORKGROUP, bindings};
+use super::shaders::{self, ROWS, TILE, WORKGROUP};
 use crate::blade::BladeSet;
-use crate::plan::matrix::ValueMatrix;
-use crate::plan::{PlanEntry, PlanTerm, ProductPlan, SandwichPlan, Slot};
+use crate::plan::{PlanEntry, PlanTerm, ProductPlan, SandwichPlan, Slot, ValueMatrix};
 
 /// Where a unit of work writes its sums: output planes, or rows of the partial-sum buffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +49,7 @@ impl Inputs {
 /// Groups units of work in order while their inputs fit `budget` planes together. A unit whose
 /// inputs alone pass the budget must have been split already. Returns each group's units as a
 /// range, with its sorted input planes.
-pub(super) fn group(units: &[Inputs], budget: u32) -> Vec<(std::ops::Range<usize>, Inputs)> {
+pub(super) fn group(units: &[Inputs], budget: u32) -> Vec<(Range<usize>, Inputs)> {
     let mut groups = Vec::new();
     let mut start = 0;
     let mut a: Vec<u32> = Vec::new();
@@ -186,7 +187,7 @@ pub(super) struct Layout {
 }
 
 /// Cuts the terms of an output whose inputs pass `budget` into pieces whose inputs fit.
-fn split(kind: Kind, terms: &[FlatTerm], budget: u32) -> Vec<std::ops::Range<usize>> {
+fn split(kind: Kind, terms: &[FlatTerm], budget: u32) -> Vec<Range<usize>> {
     let mut pieces = Vec::new();
     let mut start = 0;
     while start < terms.len() {
@@ -264,7 +265,7 @@ pub(super) fn layout(kind: Kind, outputs: &[Vec<FlatTerm>], budget: u32) -> Layo
         foot.extend(&planes.b);
 
         let mut order: Vec<usize> = range.clone().collect();
-        order.sort_by_key(|&u| std::cmp::Reverse(units[u].1.len()));
+        order.sort_by_key(|&u| Reverse(units[u].1.len()));
         let mut dealt: Vec<(usize, Vec<usize>)> = vec![(0, Vec::new()); rows];
         for u in order {
             let (load, row) = dealt
@@ -387,7 +388,7 @@ pub(super) fn interpreter(kind: Kind, budget: u32) -> String {
     };
     let staged = budget * TILE;
     let copies = budget.div_ceil(ROWS);
-    let mut s = bindings(true);
+    let mut s = shaders::bindings(/* with_plan= */ true);
     let _ = writeln!(
         s,
         "@group(0) @binding(4) var<storage, read_write> part: array<f32>;"
@@ -501,9 +502,16 @@ mod tests {
         let groups = group(&units, 6);
         let mut next = 0;
         for (range, inputs) in &groups {
-            assert_eq!(range.start, next);
+            assert_eq!(
+                range.start, next,
+                "groups cover the units in order, without gaps"
+            );
             next = range.end;
-            assert!(inputs.len() <= 6);
+            assert!(
+                inputs.len() <= 6,
+                "group {range:?} stages {} inputs, over the budget of 6",
+                inputs.len()
+            );
         }
         assert_eq!(next, units.len());
     }
@@ -511,7 +519,7 @@ mod tests {
     #[test]
     fn wide_outputs_are_split_into_partial_sums() {
         // One output reading 40 planes of each operand, with a budget of 16.
-        let outputs = vec![(0..40).map(|k| term(k, k)).collect::<Vec<_>>()];
+        let outputs: Vec<Vec<_>> = vec![(0..40).map(|k| term(k, k)).collect()];
         let layout = layout(Kind::Product, &outputs, 16);
         assert_eq!(layout.partial_rows, 5);
         assert_eq!(

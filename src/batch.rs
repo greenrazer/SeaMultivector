@@ -14,16 +14,16 @@ use crate::metric::Metric;
 #[cfg(feature = "nalgebra")]
 use crate::metric::Pga3;
 use crate::multivector::Multivector;
-use crate::plan::matrix::ValueMatrix;
 use crate::plan::{
-    Op, PlanEntry, PlanTerm, ProductPlan, Sandwich, SandwichPlan, Slot, with_product_plan,
-    with_sandwich_plan,
+    Op, PlanEntry, PlanTerm, ProductPlan, Sandwich, SandwichPlan, Slot, ValueMatrix,
+    with_product_plan, with_sandwich_plan,
 };
 #[cfg(feature = "nalgebra")]
 use crate::typed::Motor;
 
 /// The bilinear products a batch can compute elementwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Product {
     /// The geometric product, `a * b`.
     Geometric,
@@ -53,7 +53,7 @@ impl Product {
 const BLOCK: usize = 256;
 
 /// The inputs of a block kernel: the left and right operands' planes, and their length.
-pub(crate) type Inputs<'a, T> = (&'a [T], &'a [T], usize);
+pub(crate) type Inputs<'planes, T> = (&'planes [T], &'planes [T], usize);
 
 /// Many multivectors of one algebra that store the same blades, kept as one array per blade
 /// ("structure of arrays"): the coefficient of blade slot k of element i is
@@ -68,7 +68,8 @@ pub(crate) type Inputs<'a, T> = (&'a [T], &'a [T], usize);
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use nalgebra::Vector3;
+/// use seagrass_math::{Batch, Motor, Multivector, Pga3};
 ///
 /// let motor = Motor::<f64, Pga3>::new_translation_motor(0.0, 0.0, 1.0);
 /// let points = [
@@ -90,6 +91,7 @@ pub struct Batch<T, M: Metric> {
 
 impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// A batch of `len` zeros that store `blades`.
+    #[must_use]
     pub fn zeros(metric: M, blades: M::Bits, len: usize) -> Self {
         let planes = vec![T::zero(); blades.count_ones() as usize * len];
         Self {
@@ -106,6 +108,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if a value's runtime metric differs from `metric`.
+    #[must_use]
     pub fn from_values<V: AsRef<Multivector<T, M>>>(metric: M, values: &[V]) -> Self {
         let blades = values.iter().fold(M::Bits::default(), |union, v| {
             union.union(v.as_ref().blades())
@@ -148,26 +151,31 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     }
 
     /// The metric.
+    #[must_use]
     pub fn metric(&self) -> M {
         self.metric
     }
 
     /// The blades every element stores.
+    #[must_use]
     pub fn blades(&self) -> &M::Bits {
         &self.blades
     }
 
     /// The number of elements.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.len
     }
 
     /// Whether the batch has no elements.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
     /// All coefficients, plane by plane.
+    #[must_use]
     pub fn planes(&self) -> &[T] {
         &self.planes
     }
@@ -179,6 +187,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
 
     /// The coefficients of blade `index` for every element, or `None` if the batch does not store
     /// that blade.
+    #[must_use]
     pub fn plane(&self, index: BladeIndex) -> Option<&[T]> {
         self.blades.has(index).then(|| {
             let slot = self.blades.count_below(index) as usize;
@@ -191,6 +200,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if `i` is out of bounds.
+    #[must_use]
     pub fn get(&self, i: usize) -> Multivector<T, M> {
         assert!(
             i < self.len,
@@ -233,6 +243,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     }
 
     /// Every element as a multivector.
+    #[must_use]
     pub fn to_values(&self) -> Vec<Multivector<T, M>> {
         (0..self.len).map(|i| self.get(i)).collect()
     }
@@ -242,8 +253,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if the batches differ in length or runtime metric.
+    #[must_use]
     pub fn product(&self, op: Product, rhs: &Self) -> Self {
-        self.product_with(op, Grades::ALL, rhs, false)
+        self.product_with(op, Grades::ALL, rhs, /* parallel= */ false)
     }
 
     /// The elementwise product `op(self[i], rhs[i])`, keeping only the blades whose grade is in
@@ -256,7 +268,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Batch, Euclid3, Grades, Multivector, Product};
     ///
     /// let a = Multivector::<f64, Euclid3>::from_str("e1 + e2").unwrap();
     /// let b = Multivector::<f64, Euclid3>::from_str("e1 + 2e3").unwrap();
@@ -265,8 +279,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// let bivectors = x.product_kept(Product::Geometric, &y, Grades::only(2));
     /// assert_eq!(bivectors.get(0), &a ^ &b);
     /// ```
+    #[must_use]
     pub fn product_kept(&self, op: Product, rhs: &Self, grades: Grades) -> Self {
-        self.product_with(op, grades, rhs, false)
+        self.product_with(op, grades, rhs, /* parallel= */ false)
     }
 
     /// The elementwise geometric product.
@@ -274,6 +289,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if the batches differ in length or runtime metric.
+    #[must_use]
     pub fn geometric_product(&self, rhs: &Self) -> Self {
         self.product(Product::Geometric, rhs)
     }
@@ -283,8 +299,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if the batches differ in length or runtime metric.
+    #[must_use]
     pub fn sandwich(&self, x: &Self) -> Self {
-        self.sandwich_with(Grades::ALL, x, false)
+        self.sandwich_with(Grades::ALL, x, /* parallel= */ false)
     }
 
     /// The elementwise sandwich `self[i] * x[i] * reverse(self[i])`, keeping only the blades
@@ -294,8 +311,9 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// # Panics
     ///
     /// Panics if the batches differ in length or runtime metric.
+    #[must_use]
     pub fn sandwich_kept(&self, x: &Self, grades: Grades) -> Self {
-        self.sandwich_with(grades, x, false)
+        self.sandwich_with(grades, x, /* parallel= */ false)
     }
 
     /// `op(value, rhs[i])`: the plan summed with `value` into a matrix that every element of
@@ -563,6 +581,7 @@ fn run_blocks<T: Coefficient>(
         chunks.into_par_iter().enumerate().for_each(run);
         return;
     }
+    // `for_each` like the parallel path, so both run the same closure.
     chunks.into_iter().enumerate().for_each(run);
 }
 
@@ -730,9 +749,21 @@ fn triple_multiply_add<T: Coefficient>(
 ) {
     let terms = out.iter_mut().zip(f).zip(x).zip(s);
     match coefficient {
-        1 => terms.for_each(|(((o, f), x), s)| *o += *f * *x * *s),
-        -1 => terms.for_each(|(((o, f), x), s)| *o += -(*f * *x * *s)),
-        _ => terms.for_each(|(((o, f), x), s)| *o += c * (*f * *x * *s)),
+        1 => {
+            for (((o, f), x), s) in terms {
+                *o += *f * *x * *s;
+            }
+        }
+        -1 => {
+            for (((o, f), x), s) in terms {
+                *o += -(*f * *x * *s);
+            }
+        }
+        _ => {
+            for (((o, f), x), s) in terms {
+                *o += c * (*f * *x * *s);
+            }
+        }
     }
 }
 
@@ -743,12 +774,14 @@ impl<T: Coefficient> Batch<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Batch, Pga3};
     ///
     /// let points = [Vector3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 0.0)];
     /// let batch = Batch::<f64, Pga3>::from_points(&points);
     /// assert_eq!(batch.points_to_euclidean(), points);
     /// ```
+    #[must_use]
     pub fn from_points(points: &[Vector3<T>]) -> Self {
         let len = points.len();
         let mut planes = Vec::with_capacity(4 * len);
@@ -770,6 +803,7 @@ impl<T: Coefficient> Batch<T, Pga3> {
     /// # Panics
     ///
     /// Panics if the batch does not store the four trivector blades of a point.
+    #[must_use]
     pub fn points_to_euclidean(&self) -> Vec<Vector3<T>> {
         let plane = |index| self.plane(index).expect("the batch stores points");
         let (w, z, y, x) = (
@@ -784,6 +818,11 @@ impl<T: Coefficient> Batch<T, Pga3> {
     }
 
     /// The rigid motions of homogeneous matrices, as motors that store every even blade.
+    #[expect(
+        clippy::missing_panics_doc,
+        reason = "a motor stores only even blades, all of which the batch stores"
+    )]
+    #[must_use]
     pub fn from_matrices(matrices: &[Matrix4<T>]) -> Self {
         let motors: Vec<Motor<T, Pga3>> = matrices.iter().map(Motor::from).collect();
         let mut batch = Self::zeros(Pga3::default(), <u16 as WordSet>::EVEN, matrices.len());
@@ -796,11 +835,16 @@ impl<T: Coefficient> Batch<T, Pga3> {
     }
 
     /// The homogeneous matrix of every element read as a unit motor.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the batch stores a blade of odd grade.
+    #[must_use]
     pub fn motors_to_matrices(&self) -> Vec<Matrix4<T>> {
         (0..self.len)
             .map(|i| {
-                let motor = Motor::new(self.get(i)).expect("the batch stores motors");
-                motor.to_homogeneous_transformation_matrices().0
+                let motor = Motor::try_new(self.get(i)).expect("the batch stores motors");
+                motor.to_homogeneous_transformation_matrices().forward
             })
             .collect()
     }
@@ -866,7 +910,7 @@ mod tests {
     }
 
     fn check<B: BladeSet>(p: u8, q: u8, r: u8) {
-        let metric = Dynamic::<B>::new(p, q, r).unwrap();
+        let metric = Dynamic::<B>::try_new(p, q, r).unwrap();
         // More elements than one block, so the block split is exercised.
         let (a, b) = (
             values(metric, 2 * BLOCK + 17, 1),
@@ -895,7 +939,7 @@ mod tests {
         for (op, f) in single {
             let batch = batch_a.product(op, &batch_b);
             assert_eq!(
-                batch_a.product_with(op, Grades::ALL, &batch_b, true),
+                batch_a.product_with(op, Grades::ALL, &batch_b, /* parallel= */ true),
                 batch,
                 "{op:?} in parallel"
             );
@@ -983,19 +1027,19 @@ mod tests {
     #[test]
     fn products_by_value_match_their_batch_forms() {
         for (p, q, r) in [(3, 0, 1), (1, 3, 0)] {
-            let metric = Dynamic::<u16>::new(p, q, r).unwrap();
+            let metric = Dynamic::<u16>::try_new(p, q, r).unwrap();
             let x = Batch::from_values(metric, &values(metric, BLOCK + 9, 5));
             for (i, value) in values(metric, 4, 6).iter().enumerate() {
                 by_value_matches_the_batch_form(value, &x, &format!("({p},{q},{r}) value {i}"));
             }
         }
-        let metric = Dynamic::<u64>::new(4, 1, 1).unwrap();
+        let metric = Dynamic::<u64>::try_new(4, 1, 1).unwrap();
         let x = Batch::from_values(metric, &values(metric, 40, 7));
         for (i, value) in values(metric, 3, 8).iter().enumerate() {
             by_value_matches_the_batch_form(value, &x, &format!("(4,1,1) value {i}"));
         }
         // An 18D value of a rotor's shape, a scalar and the bivectors e(k+1) e(k+2), on vectors.
-        let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+        let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
         let rotor = Multivector::from_blades(
             metric,
             (0..17_u32)
@@ -1018,7 +1062,7 @@ mod tests {
     fn a_motor_on_points_is_its_homogeneous_matrix() {
         let motor = Motor::<f64, Pga3>::new_translation_motor(1.0, -2.0, 0.5)
             * Motor::<f64, Pga3>::new_rotation_motor(0.3, -0.2, 1.1);
-        let (matrix, _) = motor.to_homogeneous_transformation_matrices();
+        let matrix = motor.to_homogeneous_transformation_matrices().forward;
         let points = <u16 as WordSet>::GRADE[3];
         // Element j holds point blade j alone, so moved element j is column j of the matrix.
         let mut planes = vec![0.0; 16];
@@ -1043,7 +1087,7 @@ mod tests {
 
     #[test]
     fn set_rejects_blades_outside_the_batch() {
-        let metric = Dynamic::<u8>::new(3, 0, 0).unwrap();
+        let metric = Dynamic::<u8>::try_new(3, 0, 0).unwrap();
         let mut batch = Batch::<f64, _>::zeros(metric, 0b11, 1);
         let value = Multivector::basis(metric, BladeIndex::E2);
         assert_eq!(

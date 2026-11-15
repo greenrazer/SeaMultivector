@@ -4,11 +4,12 @@
 //! single-value form: `clifford` and `geometric_algebra` through their generated PGA types, nalgebra
 //! through matrices, isometries and dual quaternions.
 
-use std::hint::black_box;
+use std::hint;
+use std::str::FromStr;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use nalgebra::{Isometry3, Point3, Translation3, UnitDualQuaternion, UnitQuaternion, Vector4};
-use seagrass_math::prelude::*;
+use seagrass_math::{Cga3, Euclid6, Motor, Multivector, Pga3};
 
 fn motor_times_motor(c: &mut Criterion) {
     let mut group = c.benchmark_group("motor * motor");
@@ -20,7 +21,7 @@ fn motor_times_motor(c: &mut Criterion) {
             * Motor::new_translation_motor(0.5, -1.0, 2.0),
     );
     group.bench_function("seagrass f64", |bench| {
-        bench.iter(|| black_box(&a) * black_box(&b))
+        bench.iter(|| hint::black_box(&a) * hint::black_box(&b))
     });
     let (a32, b32) = (
         Motor::<f32, Pga3>::new_translation_motor(1.0, 2.0, 3.0)
@@ -29,7 +30,7 @@ fn motor_times_motor(c: &mut Criterion) {
             * Motor::new_translation_motor(0.5, -1.0, 2.0),
     );
     group.bench_function("seagrass f32", |bench| {
-        bench.iter(|| black_box(&a32) * black_box(&b32))
+        bench.iter(|| hint::black_box(&a32) * hint::black_box(&b32))
     });
 
     {
@@ -37,7 +38,7 @@ fn motor_times_motor(c: &mut Criterion) {
         let a = Motor::<f64>::from_translation(1.0, 2.0, 3.0) * Motor::<f64>::from_rotation_z(1.1);
         let b = Motor::<f64>::from_rotation_z(0.3) * Motor::<f64>::from_translation(0.5, -1.0, 2.0);
         group.bench_function("clifford f64", |bench| {
-            bench.iter(|| black_box(a) * black_box(b))
+            bench.iter(|| hint::black_box(a) * hint::black_box(b))
         });
     }
     {
@@ -45,23 +46,23 @@ fn motor_times_motor(c: &mut Criterion) {
         let a = Motor::new(0.8, 0.1, -0.2, 0.3, 0.05, 1.0, 2.0, 3.0);
         let b = Motor::new(0.7, -0.1, 0.25, 0.2, -0.05, 0.5, -1.0, 2.0);
         group.bench_function("geometric_algebra f32", |bench| {
-            bench.iter(|| black_box(a) * black_box(b))
+            bench.iter(|| hint::black_box(a) * hint::black_box(b))
         });
     }
     let (ia, ib) = isometries();
     group.bench_function("nalgebra Isometry3 f64", |bench| {
-        bench.iter(|| black_box(ia) * black_box(ib))
+        bench.iter(|| hint::black_box(ia) * hint::black_box(ib))
     });
     let (qa, qb) = (
         UnitDualQuaternion::from_isometry(&ia),
         UnitDualQuaternion::from_isometry(&ib),
     );
     group.bench_function("nalgebra UnitDualQuaternion f64", |bench| {
-        bench.iter(|| black_box(qa) * black_box(qb))
+        bench.iter(|| hint::black_box(qa) * hint::black_box(qb))
     });
     let (ma, mb) = (ia.to_homogeneous(), ib.to_homogeneous());
     group.bench_function("nalgebra Matrix4 f64", |bench| {
-        bench.iter(|| black_box(ma) * black_box(mb))
+        bench.iter(|| hint::black_box(ma) * hint::black_box(mb))
     });
     group.finish();
 }
@@ -73,7 +74,7 @@ fn motor_applied_to_point(c: &mut Criterion) {
         * Motor::new_rotation_motor(0.3, -0.2, 1.1);
     let point = Multivector::<f64, Pga3>::new_point(1.0, 2.0, 3.0);
     group.bench_function("seagrass f64", |bench| {
-        bench.iter(|| black_box(&motor) / black_box(&point))
+        bench.iter(|| hint::black_box(&motor).apply(hint::black_box(&point)))
     });
 
     {
@@ -82,7 +83,7 @@ fn motor_applied_to_point(c: &mut Criterion) {
         let m = Motor::<f64>::from_translation(1.0, 2.0, 3.0) * Motor::<f64>::from_rotation_z(1.1);
         let p = Point::<f64>::from_cartesian(1.0, 2.0, 3.0);
         group.bench_function("clifford f64", |bench| {
-            bench.iter(|| black_box(&m).transform(black_box(&p)))
+            bench.iter(|| hint::black_box(&m).transform(hint::black_box(&p)))
         });
     }
     {
@@ -91,22 +92,22 @@ fn motor_applied_to_point(c: &mut Criterion) {
         let m = Motor::new(0.8, 0.1, -0.2, 0.3, 0.05, 1.0, 2.0, 3.0);
         let p = Point::new(1.0, 1.0, 2.0, 3.0);
         group.bench_function("geometric_algebra f32", |bench| {
-            bench.iter(|| black_box(m).transformation(black_box(p)))
+            bench.iter(|| hint::black_box(m).transformation(hint::black_box(p)))
         });
     }
     let (isometry, _) = isometries();
     let p = Point3::new(1.0, 2.0, 3.0);
     group.bench_function("nalgebra Isometry3 f64", |bench| {
-        bench.iter(|| black_box(isometry).transform_point(black_box(&p)))
+        bench.iter(|| hint::black_box(isometry).transform_point(hint::black_box(&p)))
     });
     let dq = UnitDualQuaternion::from_isometry(&isometry);
     group.bench_function("nalgebra UnitDualQuaternion f64", |bench| {
-        bench.iter(|| black_box(dq).transform_point(black_box(&p)))
+        bench.iter(|| hint::black_box(dq).transform_point(hint::black_box(&p)))
     });
     let m = isometry.to_homogeneous();
     let v = Vector4::new(1.0, 2.0, 3.0, 1.0);
     group.bench_function("nalgebra Matrix4 f64", |bench| {
-        bench.iter(|| black_box(m) * black_box(v))
+        bench.iter(|| hint::black_box(m) * hint::black_box(v))
     });
     group.finish();
 }
@@ -116,15 +117,18 @@ fn conformal_and_6d(c: &mut Criterion) {
     let mut group = c.benchmark_group("larger algebras");
 
     let (a, b) = (
-        Multivector::<f64, Cga3>::from_str("e1 + 2e2 + 3e3 + 0.5e4 + 1.5e5").unwrap(),
-        Multivector::<f64, Cga3>::from_str("-e1 + e2 + 0.5e3 + 2e4 - e5").unwrap(),
+        Multivector::<f64, Cga3>::from_str("e1 + 2e2 + 3e3 + 0.5e4 + 1.5e5")
+            .expect("a valid multivector literal"),
+        Multivector::<f64, Cga3>::from_str("-e1 + e2 + 0.5e3 + 2e4 - e5")
+            .expect("a valid multivector literal"),
     );
     group.bench_function("cga3 vector * vector, seagrass f64", |bench| {
-        bench.iter(|| black_box(&a) * black_box(&b))
+        bench.iter(|| hint::black_box(&a) * hint::black_box(&b))
     });
-    let rotor = Multivector::<f64, Cga3>::from_str("0.5 + 0.5e12 - 0.5e13 + 0.5e23").unwrap();
+    let rotor = Multivector::<f64, Cga3>::from_str("0.5 + 0.5e12 - 0.5e13 + 0.5e23")
+        .expect("a valid multivector literal");
     group.bench_function("cga3 rotor applied to vector, seagrass f64", |bench| {
-        bench.iter(|| black_box(&rotor).sandwich(black_box(&a)))
+        bench.iter(|| hint::black_box(&rotor).sandwich(hint::black_box(&a)))
     });
     {
         use clifford::algebra::Multivector;
@@ -132,7 +136,7 @@ fn conformal_and_6d(c: &mut Criterion) {
         let a = Multivector::<f64, Conformal3>::vector(&[1.0, 2.0, 3.0, 0.5, 1.5]);
         let b = Multivector::<f64, Conformal3>::vector(&[-1.0, 1.0, 0.5, 2.0, -1.0]);
         group.bench_function("cga3 vector * vector, clifford dense f64", |bench| {
-            bench.iter(|| black_box(&a) * black_box(&b))
+            bench.iter(|| hint::black_box(&a) * hint::black_box(&b))
         });
         let mut coefficients = [0.0; 32];
         coefficients[0] = 0.5;
@@ -140,17 +144,18 @@ fn conformal_and_6d(c: &mut Criterion) {
         let rotor = Multivector::<f64, Conformal3>::from_coeffs(&coefficients);
         group.bench_function(
             "cga3 rotor applied to vector, clifford dense f64",
-            |bench| bench.iter(|| black_box(&rotor).sandwich(black_box(&a))),
+            |bench| bench.iter(|| hint::black_box(&rotor).sandwich(hint::black_box(&a))),
         );
     }
 
     let bivector = Multivector::<f64, Euclid6>::from_str(
         "e12 - 2e13 + e23 + 0.5e14 + e24 - e34 + 3e15 + e25 + e35 - e45 + e16 + 2e26 - e36 + e46 + e56",
     )
-    .unwrap();
-    let vector = Multivector::<f64, Euclid6>::from_str("e1 - e2 + 2e3 + 0.5e4 + e5 - 3e6").unwrap();
+    .expect("a valid multivector literal");
+    let vector = Multivector::<f64, Euclid6>::from_str("e1 - e2 + 2e3 + 0.5e4 + e5 - 3e6")
+        .expect("a valid multivector literal");
     group.bench_function("6d bivector * vector, seagrass f64", |bench| {
-        bench.iter(|| black_box(&bivector) * black_box(&vector))
+        bench.iter(|| hint::black_box(&bivector) * hint::black_box(&vector))
     });
     group.finish();
 }

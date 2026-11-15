@@ -1,4 +1,4 @@
-use super::*;
+//! The bilinear products of multivectors, one per file.
 
 mod fallible;
 mod geometric_product;

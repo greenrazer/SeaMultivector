@@ -1,11 +1,14 @@
-use super::*;
+//! The operators between multivectors, and with a scalar, each forwarding to a named method.
 
 use std::ops::{
     Add, AddAssign, BitAnd, BitOr, BitXor, Div, DivAssign, Mul, MulAssign, Not, Shl, Shr, Sub,
     SubAssign,
 };
 
+use crate::coefficient::Coefficient;
 use crate::macros::{binary_operator, forward_assign};
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 use crate::traits::{
     GeometricProduct, InnerProduct, LeftContraction, OuterProduct, RegressiveProduct,
     RightContraction,
@@ -35,7 +38,7 @@ forward_assign!([T: Coefficient, M: Metric] SubAssign::sub_assign(Multivector<T,
 
 /// `+` and `-` between multivectors reuse an owned left operand's storage.
 macro_rules! sum_operator {
-    ($Op:ident::$op:ident, $OpAssign:ident::$op_assign:ident) => {
+    ($Op:ident:: $op:ident, $OpAssign:ident:: $op_assign:ident) => {
         impl<T: Coefficient, M: Metric> $Op<&Multivector<T, M>> for &Multivector<T, M> {
             type Output = Multivector<T, M>;
 
@@ -83,7 +86,7 @@ sum_operator!(Sub::sub, SubAssign::sub_assign);
 
 /// `x + s`, `x - s`, `x * s` and `x / s` with a scalar `s`, through the `*Assign` form.
 macro_rules! scalar_operator {
-    ($Op:ident::$op:ident, $OpAssign:ident::$op_assign:ident) => {
+    ($Op:ident:: $op:ident, $OpAssign:ident:: $op_assign:ident) => {
         impl<T: Coefficient, M: Metric> $Op<T> for &Multivector<T, M> {
             type Output = Multivector<T, M>;
 

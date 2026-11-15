@@ -1,4 +1,9 @@
-use super::*;
+//! Reversion, grade involution, Clifford conjugation and negation.
+
+use crate::blade::Grades;
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 /// Reversion, grade involution, Clifford conjugation and negation: each flips the signs of the
 /// stored blades of a set of grades, which is one constant mask for a 3D to 6D bitset and one mask
@@ -10,7 +15,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use std::str::FromStr;
+    ///
+    /// use seagrass_math::{Euclid3, Multivector};
     ///
     /// let a = Multivector::<f64, Euclid3>::from_str("1 + e1 + e12 + e123").unwrap();
     /// assert_eq!(a.reversed().to_string(), "3,0,0>1 + e1 - e12 - e123");

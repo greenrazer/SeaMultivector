@@ -1,8 +1,15 @@
-use super::*;
+//! Parsing a multivector from its text form.
 
 use std::str::FromStr;
 
+use smallvec::SmallVec;
+
+use crate::blade::sealed::Sealed;
+use crate::blade::{BladeIndex, BladeSet};
+use crate::coefficient::{Coefficient, Coefficients};
 use crate::error::ParseError;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 impl<T: Coefficient, M: Metric> FromStr for Multivector<T, M> {
     type Err = ParseError;

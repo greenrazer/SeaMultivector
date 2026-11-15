@@ -62,7 +62,7 @@ fn times_basis_vector(set: u8, k: usize) -> u8 {
 assert_eq!(times_basis_vector(0b0001_1001, 2), 0b0100_0110);
 ```
 
-The bitset records only which blades are present, so signs are tracked separately (below). Multiplying by a blade with several basis vectors applies one swap per vector, so any blade takes at most n swaps (6 in 6D). The real code is `BladeSet::times_vector` in [`src/blade/set.rs`](src/blade/set.rs).
+The bitset records only which blades are present, so signs are tracked separately (below). Multiplying by a blade with several basis vectors applies one swap per vector, so any blade takes at most n swaps (6 in 6D). The real code is `WordSet::times_vector` in [`src/blade/word_set.rs`](src/blade/word_set.rs).
 
 ## Finding every pair with one AND
 

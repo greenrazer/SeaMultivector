@@ -1,6 +1,10 @@
-use super::*;
+//! Duals and complements.
 
-use crate::blade::sealed::Complement;
+use crate::blade::BladeSet;
+use crate::blade::sealed::{Complement, Sealed};
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 /// Duals and complements are a bit reversal plus a sign mask.
 ///
@@ -29,7 +33,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use seagrass_math::{BladeIndex, Multivector, Pga3};
     ///
     /// let e1 = Multivector::<f64, Pga3>::basis(Pga3::default(), BladeIndex::E1);
     /// let r = e1.right_complemented();
@@ -68,14 +72,14 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn dual(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.apply_dual_signs(false);
+        out.apply_dual_signs(/* inverse= */ false);
         out
     }
 
     /// Replaces the value with its [`dual`](Self::dual).
     pub fn dualize(&mut self) {
         self.poincare_dualize();
-        self.apply_dual_signs(false);
+        self.apply_dual_signs(/* inverse= */ false);
     }
 
     /// The inverse of [`dual`](Self::dual): `self * I` without null vectors, the left complement
@@ -83,14 +87,14 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn undual(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.apply_dual_signs(true);
+        out.apply_dual_signs(/* inverse= */ true);
         out
     }
 
     /// Replaces the value with its [`undual`](Self::undual).
     pub fn undualize(&mut self) {
         self.poincare_dualize();
-        self.apply_dual_signs(true);
+        self.apply_dual_signs(/* inverse= */ true);
     }
 
     fn apply_dual_signs(&mut self, inverse: bool) {
@@ -113,7 +117,7 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blade::BladeTree;
+    use crate::blade::{BladeIndex, BladeTree};
     use crate::metric::Dynamic;
     use crate::traits::{GeometricProduct, OuterProduct};
 
@@ -136,13 +140,13 @@ mod tests {
     where
         BladeTree<N>: BladeSet,
     {
-        let mut rng = XorShift(0xC2B2_AE3D_27D4_EB4F ^ u64::from(N));
+        let mut rng = XorShift(0xc2b2_ae3d_27d4_eb4f ^ u64::from(N));
         let all = (1_u32 << N) - 1;
         for case in 0..cases {
             let p = (rng.next() % (u64::from(N) + 1)) as u8;
             let q = (rng.next() % (u64::from(N - p) + 1)) as u8;
             let r = N - p - q;
-            let metric = Dynamic::<BladeTree<N>>::new(p, q, r).unwrap();
+            let metric = Dynamic::<BladeTree<N>>::try_new(p, q, r).unwrap();
             let pseudoscalar = Multivector::<f64, _>::basis(metric, BladeIndex::new(all));
             let what = format!("({p},{q},{r}) case {case}");
             for _ in 0..8 {

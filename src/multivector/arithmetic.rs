@@ -1,6 +1,12 @@
-use super::*;
+//! Sums and differences of multivectors, and arithmetic with a scalar, in place.
 
 use std::ops::{AddAssign, DivAssign, MulAssign, Neg, SubAssign};
+
+use crate::blade::sealed::Sealed;
+use crate::blade::{BladeIndex, BladeSet};
+use crate::coefficient::{Coefficient, Coefficients};
+use crate::metric::Metric;
+use crate::multivector::Multivector;
 
 impl<T: Coefficient, M: Metric> Multivector<T, M> {
     /// Combines `rhs` into `self` blade by blade with `op`, storing the union of both blade sets.

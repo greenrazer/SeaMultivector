@@ -52,6 +52,9 @@ algebras behave as before.
   property tests in five signatures from 15 to 18 dimensions, `benches/high_dimensions.rs`, and
   18D rows in `examples/gpu_bench.rs` (`--18d`) and `BENCHMARKS.md`.
 - `ARCHITECTURE.md` explains the tree of bitsets and the GPU kernels.
+- `Motor::from_rotation_matrix`, `Motor::from_homogeneous_matrix`,
+  `Flector::from_reflection_matrix` and `Flector::from_homogeneous_matrix`, named forms of the
+  nalgebra `From` conversions.
 
 ### Changed
 
@@ -73,6 +76,29 @@ algebras behave as before.
 - `GpuBackend` writes a shader of its own only for plans of up to `max_specialized_entries`
   (4,096) multiply-adds; larger plans run on the staged interpreter, or in 7D to 18D on the tree
   kernel. Generated sums are cut into statements of 64 terms, which naga needs for long sums.
+- The code follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html),
+  which changes these parts of the API:
+  - Constructors that return a `Result` are named `try_new`: `Dynamic::try_new` (and so
+    `Dyn3::try_new` to `Dyn18::try_new`), `Typed::try_new` (`Motor`, `Flector`, `Versor`),
+    `GpuBackend::try_new` and `GpuBackend::try_new_with_options`, which replace `new` and
+    `with_options`.
+  - Methods that returned tuples return structs with named fields: `Multivector::into_parts`
+    returns `MultivectorParts { metric, blades, coefficients }`, `raw` returns
+    `RawPga3 { blades, coefficients }`, and `to_homogeneous_transformation_matrices` returns
+    `TransformationMatrices { forward, inverse }`.
+  - `ParseError`, `MetricError`, `KindError`, `BladeError`, `PlanError`, `GpuError`, `Product`
+    and `ShaderMode` are `#[non_exhaustive]`, so a `match` on one outside the crate needs a `_`
+    arm. The error types are `#[must_use]`, and all but `GpuError` are `Copy`.
+  - Pure functions and methods are `#[must_use]`, as are the iterators `SetBlades` and
+    `TreeBlades`.
+
+### Removed
+
+- The `prelude` module. Import names from the crate root instead, such as
+  `use seagrass_math::{Multivector, Pga3};`, and `FromStr` and the nalgebra types from their own
+  crates.
+- `/` between a typed value and another value, which applied the first as a versor. Call
+  `Typed::apply` (or `SandwichProduct::sandwich_product`) instead; `/` by a scalar still divides.
 
 ## [0.2.0]
 

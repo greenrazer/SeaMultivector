@@ -14,7 +14,7 @@
 
 use std::rc::Rc;
 
-use super::{EntryOf, Op, PlanEntry, ProductPlan, Slot, shared_product_plan};
+use super::{EntryOf, Op, PlanEntry, ProductPlan, Slot, lookup};
 use crate::blade::{BladeIndex, BladeSet, BladeTree, Grades, WordSet};
 use crate::error::PlanError;
 use crate::metric::{Chunks, ProductConstants};
@@ -31,7 +31,8 @@ pub(crate) struct Task {
     pub(crate) lhs: u32,
     /// The rhs leaf, by number.
     pub(crate) rhs: u32,
-    /// The 6D plan of the two leaf words, in chunk 0's sub-signature.
+    /// The 6D plan of the two leaf words, in chunk 0's sub-signature, shared with the 6D plan
+    /// cache and with the other tasks of the same leaf pair.
     pub(crate) plan: Rc<ProductPlan<u64>>,
     /// Whether every entry of the task is negated.
     pub(crate) negative: bool,
@@ -123,9 +124,9 @@ impl Level {
 }
 
 /// Pass 1: the tasks of a product, found level by level.
-struct Walk<'a, const N: u8> {
-    lhs: &'a BladeTree<N>,
-    rhs: &'a BladeTree<N>,
+struct Walk<'trees, const N: u8> {
+    lhs: &'trees BladeTree<N>,
+    rhs: &'trees BladeTree<N>,
     kept: Grades,
     chunks: Chunks,
     tasks: Vec<Task>,
@@ -245,7 +246,7 @@ where
     ) -> Result<(), PlanError> {
         let a = self.lhs.leaf_words()[lhs as usize];
         let b = self.rhs.leaf_words()[rhs as usize];
-        let plan = shared_product_plan(level.op, kept, self.chunks.signatures[0], &a, &b)?;
+        let plan = lookup::shared_product_plan(level.op, kept, self.chunks.signatures[0], &a, &b)?;
         let task = Task {
             op: level.op,
             upper,
@@ -309,8 +310,8 @@ where
         // "One blade inside the other" does not split over chunks, so the inner product is the
         // left contraction's pairs and then the right contraction's, the scalar counted once.
         Op::Inner => {
-            walk.run(Op::LeftContraction, false)?;
-            walk.run(Op::RightContraction, true)?;
+            walk.run(Op::LeftContraction, /* skip_scalar= */ false)?;
+            walk.run(Op::RightContraction, /* skip_scalar= */ true)?;
         }
         Op::Sandwich => unreachable!("sandwiches are built from two products"),
         _ => walk.run(op, false)?,
@@ -379,7 +380,10 @@ where
             total += ends[k];
             offsets.push(total as u32);
         }
-        entries.resize(total, EntryOf::<BladeTree<N>>::new(0, 0, false));
+        entries.resize(
+            total,
+            EntryOf::<BladeTree<N>>::new(0, 0, /* negative= */ false),
+        );
         for task in group {
             let a = lhs_offsets[task.lhs as usize] as usize;
             let b = rhs_offsets[task.rhs as usize] as usize;
@@ -409,7 +413,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::hint::black_box;
+    use std::hint;
     use std::time::Instant;
 
     use super::*;
@@ -450,7 +454,7 @@ mod tests {
     #[ignore = "a timing check, meaningful only in release: cargo test --release --lib -- --ignored"]
     fn vector_times_vector_in_18d_builds_in_under_50_us_and_runs_in_under_1_us() {
         let signature = [17, 1, 0];
-        let metric = Dynamic::<BladeTree<18>>::new(17, 1, 0).unwrap();
+        let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
         let vector = Multivector::from_blades(
             metric,
             (0..18).map(|k| (BladeIndex::new(1 << k), 1.0 + f64::from(k))),
@@ -458,7 +462,7 @@ mod tests {
         .unwrap();
         let blades = vector.blades();
         let build = median_ns(|| {
-            black_box(
+            hint::black_box(
                 plan_product(
                     Op::Geometric,
                     Grades::ALL,
@@ -471,7 +475,7 @@ mod tests {
             );
         });
         let run = median_ns(|| {
-            black_box(&vector * black_box(&vector));
+            hint::black_box(&vector * hint::black_box(&vector));
         });
         assert!(build < 50_000.0, "the plan builds in {build:.0} ns");
         assert!(run < 1_000.0, "the product runs in {run:.0} ns");
@@ -508,7 +512,7 @@ mod tests {
             let build = || plan_product(Op::Geometric, kept, [17, 1, 0], a, b, ENTRY_CAP).unwrap();
             let entries: usize = build().outputs().map(<[_]>::len).sum();
             let ns = median_ns(|| {
-                black_box(build());
+                hint::black_box(build());
             });
             println!("| {name} | {entries} | {:.1} µs |", ns / 1e3);
         }

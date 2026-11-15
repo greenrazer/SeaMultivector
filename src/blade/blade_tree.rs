@@ -1,9 +1,10 @@
 //! Blade sets of 7 to 18 dimensions: a tree of 64-bit words, one level per chunk of six vectors.
 
 use std::cmp::Ordering;
-use std::fmt;
+use std::fmt::{self, Debug, Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::{iter, slice};
 
 use smallvec::SmallVec;
 
@@ -14,9 +15,8 @@ use super::tables::{
 use super::{BladeIndex, BladeSet, Grades, WordSet};
 use crate::coefficient::Coefficient;
 use crate::error::PlanError;
-use crate::metric::{Chunks, pseudoscalar_inverse_negative};
-use crate::plan::tree_plan::TreePlan;
-use crate::plan::{Caches, ENTRY_CAP, Op, ProductPlan, tree as planner};
+use crate::metric::{self, Chunks};
+use crate::plan::{Caches, ENTRY_CAP, Op, ProductPlan, TreePlan, tree as planner};
 use crate::typed::{Even, Odd};
 
 /// A set of blades of an N-dimensional algebra, 7 ≤ N ≤ 18, as a tree of 64-bit words.
@@ -205,7 +205,7 @@ impl<const N: u8> BladeTree<N> {
     fn combine(&self, other: &Self, op: impl Fn(u64, u64) -> u64) -> Self {
         let mut a = self.leaves().peekable();
         let mut b = other.leaves().peekable();
-        Self::from_leaves(std::iter::from_fn(|| {
+        Self::from_leaves(iter::from_fn(|| {
             loop {
                 let (upper, word) = match (a.peek().copied(), b.peek().copied()) {
                     (None, None) => return None,
@@ -291,7 +291,7 @@ impl<const N: u8> BladeTree<N> {
                     ^ negatives(1, r1)
                     ^ negatives(2, r2)
                     ^ (w1 * (w2 - g2) % 2 == 1)
-                    ^ (!inverse && pseudoscalar_inverse_negative(signature));
+                    ^ (!inverse && metric::pseudoscalar_inverse_negative(signature));
                 (mask, false, constant)
             }
         };
@@ -346,13 +346,13 @@ impl<const N: u8> Hash for BladeTree<N> {
     }
 }
 
-impl<const N: u8> fmt::Debug for BladeTree<N> {
+impl<const N: u8> Debug for BladeTree<N> {
     /// Lists the blades, as in `BladeTree<18> {1, e1, e1_13}`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         struct Name(BladeIndex);
-        impl fmt::Debug for Name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                fmt::Display::fmt(&self.0, f)
+        impl Debug for Name {
+            fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+                Display::fmt(&self.0, f)
             }
         }
         write!(f, "BladeTree<{N}> ")?;
@@ -364,11 +364,11 @@ impl<const N: u8> fmt::Debug for BladeTree<N> {
 
 /// The upper chunk blades of each leaf of a tree, in index order.
 #[derive(Debug, Clone)]
-struct Uppers<'a> {
+struct Uppers<'tree> {
     /// The top bits not yet visited.
     top: u64,
     /// The middle words not yet visited, with three levels.
-    middles: &'a [u64],
+    middles: &'tree [u64],
     /// The bits not yet visited of the current middle word.
     middle: u64,
     /// The chunk-2 blade of the current middle word.
@@ -378,8 +378,8 @@ struct Uppers<'a> {
     three_levels: bool,
 }
 
-impl<'a> Uppers<'a> {
-    fn new<const N: u8>(tree: &'a BladeTree<N>) -> Self {
+impl<'tree> Uppers<'tree> {
+    fn new<const N: u8>(tree: &'tree BladeTree<N>) -> Self {
         let middles = tree.middle_count();
         Self {
             top: tree.words[0],
@@ -438,9 +438,10 @@ impl ExactSizeIterator for Uppers<'_> {}
 /// assert_eq!(blades, ["1", "e_12"]);
 /// ```
 #[derive(Debug, Clone)]
-pub struct TreeBlades<'a> {
-    uppers: Uppers<'a>,
-    leaves: std::slice::Iter<'a, u64>,
+#[must_use = "iterators are lazy and do nothing unless consumed"]
+pub struct TreeBlades<'tree> {
+    uppers: Uppers<'tree>,
+    leaves: slice::Iter<'tree, u64>,
     /// The index bits above chunk 0 of the current leaf, shifted into place.
     upper: u32,
     /// The bits not yet visited of the current leaf.
@@ -448,8 +449,8 @@ pub struct TreeBlades<'a> {
     remaining: usize,
 }
 
-impl<'a> TreeBlades<'a> {
-    fn new<const N: u8>(tree: &'a BladeTree<N>) -> Self {
+impl<'tree> TreeBlades<'tree> {
+    fn new<const N: u8>(tree: &'tree BladeTree<N>) -> Self {
         Self {
             uppers: Uppers::new(tree),
             leaves: tree.leaf_words().iter(),
@@ -491,7 +492,7 @@ macro_rules! impl_blade_tree {
             const BLADES: u32 = 1 << $n;
 
             type Parity = $parity;
-            type Blades<'a> = TreeBlades<'a>;
+            type Blades<'tree> = TreeBlades<'tree>;
 
             fn scalar() -> Self {
                 Self::from_leaves([(0, 1)])
@@ -658,7 +659,7 @@ macro_rules! impl_blade_tree {
 
             fn from_sorted(indices: impl IntoIterator<Item = BladeIndex>) -> Self {
                 let mut indices = indices.into_iter().peekable();
-                Self::from_leaves(std::iter::from_fn(|| {
+                Self::from_leaves(iter::from_fn(|| {
                     let first = indices.next()?;
                     assert!(first.bits() < Self::BLADES, "blade {first} is outside the algebra");
                     let upper = first.bits() >> 6;
@@ -874,7 +875,7 @@ mod tests {
     where
         BladeTree<N>: BladeSet,
     {
-        let mut rng = XorShift(0x9E37_79B9_7F4A_7C15 ^ u64::from(N));
+        let mut rng = XorShift(0x9e37_79b9_7f4a_7c15 ^ u64::from(N));
         let all = (1_u32 << N) - 1;
         for case in 0..cases {
             let (a, b) = (rng.set(N), rng.set(N));

@@ -4,8 +4,9 @@ mod common;
 
 use std::f64::consts::PI;
 
-use common::{TOL_F64, assert_close};
-use seagrass_math::prelude::*;
+use common::TOL_F64;
+use nalgebra::Vector3;
+use seagrass_math::{Motor, Multivector, Pga3};
 
 type Pga = Multivector<f64, Pga3>;
 
@@ -35,7 +36,7 @@ fn exp_of_log_gives_back_the_motor() {
         // M and -M are the same motion, and log picks the representative with a non-negative
         // scalar part.
         let target = motor.quaternion_angle_positivized();
-        assert_close(&back.quaternion_angle_positivized(), &target, TOL_F64);
+        common::assert_close(&back.quaternion_angle_positivized(), &target, TOL_F64);
     }
 }
 
@@ -58,7 +59,7 @@ fn half_turn_log_moves_halfway() {
     let shift = Motor::<f64, Pga3>::new_translation_motor(1.0, 0.0, 0.0);
     let half_turn = &shift * &Motor::new_rotation_motor(0.0, 0.0, PI) * shift.reversed();
     let quarter = (half_turn.log() * 0.5).exp();
-    let p = &quarter / Pga::new_point(0.0, 0.0, 0.0);
+    let p = quarter.apply(&Pga::new_point(0.0, 0.0, 0.0));
     assert!(
         (p.point_to_euclidean() - Vector3::new(1.0, -1.0, 0.0)).norm() < 1e-12,
         "{p}"

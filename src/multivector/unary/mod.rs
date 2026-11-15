@@ -1,4 +1,4 @@
-use super::*;
+//! Operations on one multivector, one family per file.
 
 mod conjugation;
 mod dual;

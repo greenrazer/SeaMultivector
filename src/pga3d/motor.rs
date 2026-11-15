@@ -3,8 +3,16 @@
 #[cfg(feature = "nalgebra")]
 use nalgebra::{DualQuaternion, Matrix3, Matrix3x4, Matrix4, Matrix4x3, Quaternion};
 
-use super::*;
-use crate::traits::GeometricProduct;
+use super::primitives::{self, MOTOR_BLADES, ROTATION_BLADES, TRANSLATION_BLADES};
+#[cfg(feature = "nalgebra")]
+use super::transformation_matrices::TransformationMatrices;
+use crate::blade::{BladeIndex, WordSet};
+#[cfg(feature = "nalgebra")]
+use crate::coefficient;
+use crate::coefficient::Coefficient;
+use crate::metric::Pga3;
+use crate::multivector::Multivector;
+use crate::typed::{Motor, Typed};
 
 /// Which part of a combined motor acts first, for
 /// [`new_combined_motor`](Motor::new_combined_motor).
@@ -18,6 +26,7 @@ pub enum MotorCreationOrder {
 
 impl<T: Coefficient> Motor<T, Pga3> {
     /// The motor that does nothing, the scalar 1.
+    #[must_use]
     pub fn identity() -> Self {
         Self::from(T::one())
     }
@@ -27,12 +36,14 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Motor, Multivector, Pga3};
     ///
     /// let m = Motor::<f64, Pga3>::new_translation_motor(1.0, 2.0, 3.0);
-    /// let p = &m / Multivector::<f64, Pga3>::new_point(0.0, 0.0, 0.0);
+    /// let p = m.apply(&Multivector::<f64, Pga3>::new_point(0.0, 0.0, 0.0));
     /// assert_eq!(p.point_to_euclidean(), Vector3::new(1.0, 2.0, 3.0));
     /// ```
+    #[must_use]
     pub fn new_translation_motor(x: T, y: T, z: T) -> Self {
         let line = Multivector::new_ideal_line(x, y, z);
         Multivector::new_motor(&line, T::one())
@@ -44,12 +55,14 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Motor, Multivector, Pga3};
     ///
     /// let quarter = Motor::<f64, Pga3>::new_rotation_motor(0.0, 0.0, std::f64::consts::FRAC_PI_2);
-    /// let p = &quarter / Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0);
+    /// let p = quarter.apply(&Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0));
     /// assert!((p.point_to_euclidean() - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-12);
     /// ```
+    #[must_use]
     pub fn new_rotation_motor(rx: T, ry: T, rz: T) -> Self {
         let line = Multivector::new_line(rx, ry, rz);
         Multivector::new_motor(&line, T::one())
@@ -60,17 +73,19 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
-    ///
     /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Motor, MotorCreationOrder, Multivector, Pga3};
     ///
     /// let first_rotate = Motor::<f64, Pga3>::new_combined_motor(
     ///     1.0, 0.0, 0.0, 0.0, 0.0, FRAC_PI_2, MotorCreationOrder::RotationFirst,
     /// );
-    /// let p = &first_rotate / Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0);
+    /// let p = first_rotate.apply(&Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0));
     /// assert!((p.point_to_euclidean() - Vector3::new(1.0, 1.0, 0.0)).norm() < 1e-12);
     /// ```
     #[allow(clippy::too_many_arguments)] // Three translation and three rotation components.
+    #[must_use]
     pub fn new_combined_motor(
         x: T,
         y: T,
@@ -90,18 +105,21 @@ impl<T: Coefficient> Motor<T, Pga3> {
 
     /// The rotation with quaternion coefficients `qw + qx i + qy j + qz k`, stored on
     /// `qw + qz e12 + qy e13 + qx e23`.
+    #[must_use]
     pub fn from_quaternion(qx: T, qy: T, qz: T, qw: T) -> Self {
-        pga(ROTATION_BLADES, &[qw, qz, qy, qx])
+        primitives::pga(ROTATION_BLADES, &[qw, qz, qy, qx])
     }
 
     /// The translation part `dx e14 + dy e24 + dz e34 + dw e1234`.
+    #[must_use]
     pub fn from_dual_quaternion(dx: T, dy: T, dz: T, dw: T) -> Self {
-        pga(TRANSLATION_BLADES, &[dx, dy, dz, dw])
+        primitives::pga(TRANSLATION_BLADES, &[dx, dy, dz, dw])
     }
 
     /// A motor from its eight coefficients, `qw + qx e12 + qy e13 + qz e23` plus
     /// `dx e14 + dy e24 + dz e34 + dw e1234`.
     #[allow(clippy::too_many_arguments)] // The eight coefficients of a motor.
+    #[must_use]
     pub fn from_combined_quaternion(
         dx: T,
         dy: T,
@@ -112,7 +130,7 @@ impl<T: Coefficient> Motor<T, Pga3> {
         qz: T,
         qw: T,
     ) -> Self {
-        pga(MOTOR_BLADES, &[qw, qx, qy, qz, dx, dy, dz, dw])
+        primitives::pga(MOTOR_BLADES, &[qw, qx, qy, qz, dx, dy, dz, dw])
     }
 
     /// Negates the motor if its scalar part is negative. M and -M are the same motion.
@@ -143,15 +161,19 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::Vector3;
+    /// use seagrass_math::{Motor, Multivector, Pga3};
     ///
     /// let screw = Motor::<f64, Pga3>::new_translation_motor(0.0, 0.0, 4.0)
     ///     * Motor::new_rotation_motor(0.0, 0.0, std::f64::consts::PI);
     /// let halfway = (screw.log() * 0.5).exp(); // a quarter turn and half the translation
-    /// let p = &halfway / Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0);
+    /// let p = halfway.apply(&Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0));
     /// assert!((p.point_to_euclidean() - Vector3::new(0.0, 1.0, 2.0)).norm() < 1e-12);
     /// ```
+    #[must_use]
     pub fn log(&self) -> Self {
+        use crate::traits::GeometricProduct;
+
         let s = self.scalar();
         let bivector = self.grade(2);
         let euclidean_mask = <u16 as WordSet>::GRADE[2] & <u16 as WordSet>::EXCLUDES[4];
@@ -175,6 +197,31 @@ impl<T: Coefficient> Motor<T, Pga3> {
 
 #[cfg(feature = "nalgebra")]
 impl<T: Coefficient> Motor<T, Pga3> {
+    /// The rotation with this rotation matrix, with a non-negative scalar part; the same as
+    /// `Motor::from(matrix)`.
+    #[must_use]
+    pub fn from_rotation_matrix(matrix: &Matrix3<T>) -> Self {
+        Self::from(matrix)
+    }
+
+    /// The rigid motion with this homogeneous matrix, its rotation part followed by its
+    /// translation; the same as `Motor::from(matrix)`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{Matrix4, Vector3};
+    /// use seagrass_math::{Motor, Pga3};
+    ///
+    /// let m = Matrix4::new_translation(&Vector3::new(0.0, 0.0, 5.0));
+    /// let motor = Motor::<f64, Pga3>::from_homogeneous_matrix(&m);
+    /// assert_eq!(motor, Motor::<f64, Pga3>::new_translation_motor(0.0, 0.0, 5.0));
+    /// ```
+    #[must_use]
+    pub fn from_homogeneous_matrix(matrix: &Matrix4<T>) -> Self {
+        Self::from(matrix)
+    }
+
     /// The rotation quaternion `(rw, rx, ry, rz)` and translation part `(tx, ty, tz, tw)` in the
     /// sign convention of [`to_homogeneous_transformation_matrices`](Self::to_homogeneous_transformation_matrices).
     fn quaternion_parts(&self) -> ([T; 4], [T; 4]) {
@@ -201,7 +248,8 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::{Matrix4, Vector3};
+    /// use seagrass_math::{Motor, Pga3};
     ///
     /// use nalgebra::UnitDualQuaternion;
     ///
@@ -209,6 +257,7 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// let dq = UnitDualQuaternion::new_unchecked(Motor::<f64, Pga3>::from(m).to_dual_quaternion());
     /// assert!((dq.to_homogeneous() - m).norm() < 1e-12);
     /// ```
+    #[must_use]
     pub fn to_dual_quaternion(&self) -> DualQuaternion<T> {
         let ([rw, rx, ry, rz], [tx, ty, tz, tw]) = self.quaternion_parts();
         DualQuaternion::from_real_and_dual(
@@ -228,16 +277,18 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// # Examples
     ///
     /// ```
-    /// use seagrass_math::prelude::*;
+    /// use nalgebra::{Matrix4, Vector3};
+    /// use seagrass_math::{Motor, Pga3};
     ///
     /// let m = Matrix4::new_translation(&Vector3::new(1.0, 2.0, 3.0)) * Matrix4::from_euler_angles(0.3, -0.2, 1.1);
-    /// let (forward, inverse) = Motor::<f64, Pga3>::from(m).to_homogeneous_transformation_matrices();
-    /// assert!((forward - m).norm() < 1e-12);
-    /// assert!((forward * inverse - Matrix4::identity()).norm() < 1e-12);
+    /// let matrices = Motor::<f64, Pga3>::from(m).to_homogeneous_transformation_matrices();
+    /// assert!((matrices.forward - m).norm() < 1e-12);
+    /// assert!((matrices.forward * matrices.inverse - Matrix4::identity()).norm() < 1e-12);
     /// ```
-    pub fn to_homogeneous_transformation_matrices(&self) -> (Matrix4<T>, Matrix4<T>) {
+    #[must_use]
+    pub fn to_homogeneous_transformation_matrices(&self) -> TransformationMatrices<T> {
         let ([rw, rx, ry, rz], [tx, ty, tz, tw]) = self.quaternion_parts();
-        let (zero, one, two) = (T::zero(), T::one(), constant::<T>(2.0));
+        let (zero, one, two) = (T::zero(), T::one(), coefficient::constant::<T>(2.0));
 
         #[rustfmt::skip] // Matrix layout.
         let a = Matrix4::new(
@@ -253,44 +304,52 @@ impl<T: Coefficient> Motor<T, Pga3> {
             -two * ry * rw, two * rx * rw, zero, two * (rw * tz - rz * tw),
             zero, zero, zero, zero,
         );
-        (a + b, a - b)
+        TransformationMatrices {
+            forward: a + b,
+            inverse: a - b,
+        }
     }
 }
 
 #[cfg(feature = "nalgebra")]
 impl<T: Coefficient> From<&Matrix3<T>> for Motor<T, Pga3> {
     /// The rotation with this rotation matrix, with a non-negative scalar part.
-    fn from(rot: &Matrix3<T>) -> Self {
-        let (one, two, four) = (T::one(), constant::<T>(2.0), constant::<T>(4.0));
-        let trace = rot.trace();
-        let mut quat = [T::zero(); 4];
+    fn from(rotation: &Matrix3<T>) -> Self {
+        let (one, two, four) = (
+            T::one(),
+            coefficient::constant::<T>(2.0),
+            coefficient::constant::<T>(4.0),
+        );
+        let trace = rotation.trace();
+        let mut quaternion = [T::zero(); 4];
         if trace > T::zero() {
             let s = one / (two * (trace + one).sqrt());
-            quat[0] = (rot[(2, 1)] - rot[(1, 2)]) * s;
-            quat[1] = (rot[(0, 2)] - rot[(2, 0)]) * s;
-            quat[2] = (rot[(1, 0)] - rot[(0, 1)]) * s;
-            quat[3] = one / (four * s);
-        } else if rot[(0, 0)] > rot[(1, 1)] && rot[(0, 0)] > rot[(2, 2)] {
-            let s = two * (one + rot[(0, 0)] - rot[(1, 1)] - rot[(2, 2)]).sqrt();
-            quat[0] = s / four;
-            quat[1] = (rot[(0, 1)] + rot[(1, 0)]) / s;
-            quat[2] = (rot[(0, 2)] + rot[(2, 0)]) / s;
-            quat[3] = (rot[(2, 1)] - rot[(1, 2)]) / s;
-        } else if rot[(1, 1)] > rot[(2, 2)] {
-            let s = two * (one + rot[(1, 1)] - rot[(0, 0)] - rot[(2, 2)]).sqrt();
-            quat[0] = (rot[(0, 1)] + rot[(1, 0)]) / s;
-            quat[1] = s / four;
-            quat[2] = (rot[(1, 2)] + rot[(2, 1)]) / s;
-            quat[3] = (rot[(0, 2)] - rot[(2, 0)]) / s;
+            quaternion[0] = (rotation[(2, 1)] - rotation[(1, 2)]) * s;
+            quaternion[1] = (rotation[(0, 2)] - rotation[(2, 0)]) * s;
+            quaternion[2] = (rotation[(1, 0)] - rotation[(0, 1)]) * s;
+            quaternion[3] = one / (four * s);
+        } else if rotation[(0, 0)] > rotation[(1, 1)] && rotation[(0, 0)] > rotation[(2, 2)] {
+            let s = two * (one + rotation[(0, 0)] - rotation[(1, 1)] - rotation[(2, 2)]).sqrt();
+            quaternion[0] = s / four;
+            quaternion[1] = (rotation[(0, 1)] + rotation[(1, 0)]) / s;
+            quaternion[2] = (rotation[(0, 2)] + rotation[(2, 0)]) / s;
+            quaternion[3] = (rotation[(2, 1)] - rotation[(1, 2)]) / s;
+        } else if rotation[(1, 1)] > rotation[(2, 2)] {
+            let s = two * (one + rotation[(1, 1)] - rotation[(0, 0)] - rotation[(2, 2)]).sqrt();
+            quaternion[0] = (rotation[(0, 1)] + rotation[(1, 0)]) / s;
+            quaternion[1] = s / four;
+            quaternion[2] = (rotation[(1, 2)] + rotation[(2, 1)]) / s;
+            quaternion[3] = (rotation[(0, 2)] - rotation[(2, 0)]) / s;
         } else {
-            let s = two * (one + rot[(2, 2)] - rot[(0, 0)] - rot[(1, 1)]).sqrt();
-            quat[0] = (rot[(0, 2)] + rot[(2, 0)]) / s;
-            quat[1] = (rot[(1, 2)] + rot[(2, 1)]) / s;
-            quat[2] = s / four;
-            quat[3] = (rot[(1, 0)] - rot[(0, 1)]) / s;
+            let s = two * (one + rotation[(2, 2)] - rotation[(0, 0)] - rotation[(1, 1)]).sqrt();
+            quaternion[0] = (rotation[(0, 2)] + rotation[(2, 0)]) / s;
+            quaternion[1] = (rotation[(1, 2)] + rotation[(2, 1)]) / s;
+            quaternion[2] = s / four;
+            quaternion[3] = (rotation[(1, 0)] - rotation[(0, 1)]) / s;
         }
 
-        let mut motor = Self::from_quaternion(-quat[0], quat[1], -quat[2], quat[3]);
+        let mut motor =
+            Self::from_quaternion(-quaternion[0], quaternion[1], -quaternion[2], quaternion[3]);
         motor.quaternion_angle_positivize();
         motor
     }
@@ -298,8 +357,8 @@ impl<T: Coefficient> From<&Matrix3<T>> for Motor<T, Pga3> {
 
 #[cfg(feature = "nalgebra")]
 impl<T: Coefficient> From<Matrix3<T>> for Motor<T, Pga3> {
-    fn from(rot: Matrix3<T>) -> Self {
-        Self::from(&rot)
+    fn from(rotation: Matrix3<T>) -> Self {
+        Self::from(&rotation)
     }
 }
 

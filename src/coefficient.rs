@@ -5,6 +5,10 @@ use std::ops::{AddAssign, DivAssign, MulAssign, SubAssign};
 use std::str::FromStr;
 
 use num_traits::real::Real;
+use smallvec::SmallVec;
+
+/// Coefficient storage: up to 16 coefficients inline, so values up to 4D never allocate.
+pub(crate) type Coefficients<T> = SmallVec<[T; 16]>;
 
 /// A real number type usable as a multivector coefficient, in practice `f32` or `f64`.
 ///

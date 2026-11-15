@@ -3,8 +3,9 @@
 //! 3D to 6D. Each module is named after the 0.1 file its cases came from.
 
 use std::fmt::Debug;
+use std::str::FromStr;
 
-use seagrass_math::prelude::*;
+use seagrass_math::{Dyn3, Dyn4, Dyn5, Dyn6, Metric, Multivector, ParseError, ScalarProduct};
 
 /// Parses `body` under the metric prefix `metric`, e.g. `parse("3,0,1", "e1 + 2e12")`.
 fn parse<M>(metric: &str, body: &str) -> M
@@ -35,28 +36,29 @@ where
 }
 
 /// Asserts that `actual` stores exactly the blades of `expected` and that every coefficient
-/// differs from the expected one by less than `tol`. A macro rather than a function because
-/// the blade type yielded by `iter()` is not nameable through the prelude.
-macro_rules! assert_approx_eq {
-    ($actual:expr, $expected:expr, $tol:expr) => {{
-        let (actual, expected, tol) = (&$actual, &$expected, $tol);
-        let actual_blades: Vec<(u32, f32)> =
-            actual.iter().map(|(index, c)| (index.bits(), *c)).collect();
-        let expected_blades: Vec<(u32, f32)> =
-            expected.iter().map(|(index, c)| (index.bits(), *c)).collect();
-        let indices = |blades: &[(u32, f32)]| blades.iter().map(|b| b.0).collect::<Vec<_>>();
-        assert_eq!(
-            indices(&actual_blades),
-            indices(&expected_blades),
-            "stored blades differ\n  actual:   {actual:?}\n  expected: {expected:?}"
+/// differs from the expected one by less than `tol`.
+#[track_caller]
+fn assert_approx_eq<M: Metric>(
+    actual: &Multivector<f32, M>,
+    expected: &Multivector<f32, M>,
+    tol: f32,
+) {
+    let blades = |value: &Multivector<f32, M>| -> Vec<(u32, f32)> {
+        value.iter().map(|(index, c)| (index.bits(), *c)).collect()
+    };
+    let (actual_blades, expected_blades) = (blades(actual), blades(expected));
+    let indices = |blades: &[(u32, f32)]| -> Vec<u32> { blades.iter().map(|b| b.0).collect() };
+    assert_eq!(
+        indices(&actual_blades),
+        indices(&expected_blades),
+        "stored blades differ\n  actual:   {actual:?}\n  expected: {expected:?}"
+    );
+    for (&(index, a), &(_, e)) in actual_blades.iter().zip(&expected_blades) {
+        assert!(
+            (a - e).abs() < tol,
+            "blade {index:#b}: |{a} - {e}| >= {tol}\n  actual:   {actual:?}\n  expected: {expected:?}"
         );
-        for (&(index, a), &(_, e)) in actual_blades.iter().zip(&expected_blades) {
-            assert!(
-                (a - e).abs() < tol,
-                "blade {index:#b}: |{a} - {e}| >= {tol}\n  actual:   {actual:?}\n  expected: {expected:?}"
-            );
-        }
-    }};
+    }
 }
 
 mod regressive_product {
@@ -555,10 +557,10 @@ mod exponentiation {
             ("e1 + e2", "2.1781836 + 1.3682989e1 + 1.3682989e2"),
         ] {
             let actual = parse::<Multivector<f32, Dyn3>>("3,0,0", input).exp();
-            assert_approx_eq!(
-                actual,
-                parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
-                1e-6
+            assert_approx_eq(
+                &actual,
+                &parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
+                1e-6,
             );
         }
 
@@ -573,28 +575,24 @@ mod exponentiation {
             ("4e14 + 5e24 + 6e34", "1 +4e14 +5e24 +6e34"),
         ] {
             let actual = parse::<Multivector<f32, Dyn4>>("3,0,1", input).exp();
-            assert_approx_eq!(
-                actual,
-                parse::<Multivector<f32, Dyn4>>("3,0,1", expected),
-                1e-6
+            assert_approx_eq(
+                &actual,
+                &parse::<Multivector<f32, Dyn4>>("3,0,1", expected),
+                1e-6,
             );
         }
     }
 
     #[test]
     fn matches_golden_values_when_square_is_not_scalar() {
-        for (input, expected, tol) in [(
-            "1 + e1 + e2 + e12 + e3 + e13 + e23 + e123",
-            " -1.0374662 -2.0374662e1 +3.3594248e2 -2.0374662e3 +3.3594248e12 -2.0374662e13 +3.3594248e23 +3.3594248e123",
+        let input = "1 + e1 + e2 + e12 + e3 + e13 + e23 + e123";
+        let expected = " -1.0374662 -2.0374662e1 +3.3594248e2 -2.0374662e3 +3.3594248e12 -2.0374662e13 +3.3594248e23 +3.3594248e123";
+        let actual = parse::<Multivector<f32, Dyn3>>("3,0,0", input).exp();
+        assert_approx_eq(
+            &actual,
+            &parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
             1e-4,
-        )] {
-            let actual = parse::<Multivector<f32, Dyn3>>("3,0,0", input).exp();
-            assert_approx_eq!(
-                actual,
-                parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
-                tol
-            );
-        }
+        );
 
         for (input, expected, tol) in [
             (
@@ -616,10 +614,10 @@ mod exponentiation {
             ),
         ] {
             let actual = parse::<Multivector<f32, Dyn4>>("3,0,1", input).exp();
-            assert_approx_eq!(
-                actual,
-                parse::<Multivector<f32, Dyn4>>("3,0,1", expected),
-                tol
+            assert_approx_eq(
+                &actual,
+                &parse::<Multivector<f32, Dyn4>>("3,0,1", expected),
+                tol,
             );
         }
     }
@@ -650,10 +648,10 @@ mod normalization {
             ),
         ] {
             let actual = parse::<Multivector<f32, Dyn3>>("3,0,0", input).normalized();
-            assert_approx_eq!(
-                actual,
-                parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
-                1e-7
+            assert_approx_eq(
+                &actual,
+                &parse::<Multivector<f32, Dyn3>>("3,0,0", expected),
+                1e-7,
             );
         }
 
@@ -673,13 +671,13 @@ mod normalization {
             "3,0,1",
             "1 + e1 + 2e2 + 3e12 + 4e3 + 5e13 + 6e23 + 7e123 + 8e4 + 9e14 + 10e24 + 11e124 + 12e34 + 13e134 + 14e234 + 15e1234",
         );
-        assert_approx_eq!(
-            a.normalized(),
-            parse::<Multivector<f32, Dyn4>>(
+        assert_approx_eq(
+            &a.normalized(),
+            &parse::<Multivector<f32, Dyn4>>(
                 "3,0,1",
                 "0.084215194 +0.67372155e4 +0.084215194e1 +0.168430388e2 +0.3368607759e3 +0.7579367e14 +0.84215194e24 +1.0105823e34 +0.252645582e12 +0.4210759699e13 +0.5052911639e23 +0.92636716e124 +1.0947975e134 +1.1790127e234 +0.5895063281e123 +1.2632279e1234",
             ),
-            1e-7
+            1e-7,
         );
     }
 }

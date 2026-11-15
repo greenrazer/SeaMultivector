@@ -1,5 +1,9 @@
-use super::*;
+//! The left contraction.
 
+use crate::coefficient::Coefficient;
+use crate::metric::Metric;
+use crate::multivector::Multivector;
+use crate::plan::Op;
 use crate::traits::LeftContraction;
 
 impl<T: Coefficient, M: Metric> LeftContraction for Multivector<T, M> {

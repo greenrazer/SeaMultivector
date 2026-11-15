@@ -3,7 +3,9 @@
 Sparse geometric algebra for Rust. Pick any signature up to 18 dimensions, at compile time or at runtime, build any multivector, and pay only for the basis blades you use.
 
 ```rust
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use seagrass_math::{Euclid6, Multivector};
 
 // 6D Euclidean geometric algebra: 64 basis blades.
 let a = Multivector::<f64, Euclid6>::from_str("e1 + 2e2").unwrap();
@@ -65,18 +67,16 @@ seagrass-math = "0.3"
 
 The default `nalgebra` feature adds the PGA3D conversions to and from nalgebra matrices, vectors, and dual quaternions; turn it off with `default-features = false` if you do not need them. Three more features are off by default: `rayon` splits batch products across every core, `simd` runs them with explicit SIMD instructions chosen when the program runs (AVX-512, AVX2, SSE, or NEON), and `gpu` runs them on a GPU through wgpu.
 
-Everything lives in the prelude, which also re-exports `FromStr` and the nalgebra `Matrix4` and `Vector3` types used by the PGA3D conversions:
-
-```rust
-use seagrass_math::prelude::*;
-```
+Every type and trait is exported from the crate root, and each example below imports what it uses. Parsing goes through the standard `FromStr` trait, and the PGA3D conversions take and return nalgebra types.
 
 ### Your first multivectors
 
 A multivector's second type parameter is its metric. A runtime metric reads its signature from the text before `>`: the number of positive, negative, and null basis vectors.
 
 ```rust
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use seagrass_math::{Dyn4, Multivector};
 
 let mv = |s: &str| Multivector::<f32, Dyn4>::from_str(s).unwrap();
 
@@ -94,7 +94,7 @@ assert_eq!(&a >> &b, mv("3,1,0>"));                                   // right c
 Building values from numbers skips the parser, which matters in hot loops:
 
 ```rust
-use seagrass_math::prelude::*;
+use seagrass_math::{BladeIndex, Multivector, Sta};
 
 let sta = Sta::default(); // spacetime algebra, signature (1, 3, 0)
 let event = Multivector::<f64, Sta>::from_blades(sta, [(BladeIndex::E1, 2.0), (BladeIndex::E2, 1.0)]).unwrap();
@@ -131,7 +131,9 @@ The same types and operators cover Euclidean, spacetime, and conformal algebras.
 
 ```rust
 use std::f64::consts::FRAC_PI_2;
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use seagrass_math::{Cga3, Euclid3, Multivector, Sta};
 
 // Euclidean 3D: rotate e1 by 90° in the e12 plane with the rotor R = exp(-θ/2 · e12).
 let vga = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
@@ -166,7 +168,9 @@ Larger models work the same way. In quadric conformal geometric algebra, R⁹˒�
 
 ```rust
 use std::f64::consts::FRAC_PI_4;
-use seagrass_math::prelude::*;
+use std::str::FromStr;
+
+use seagrass_math::{Cga16, Multivector, Qcga};
 
 // QCGA, (9, 6, 0): e1 to e3 span space, and six null pairs e∞i = e(3+i) + e(9+i) and
 // eoi = (e(9+i) - e(3+i)) / 2 carry the quadratic terms.
@@ -206,7 +210,9 @@ In PGA3D, points and planes are flectors (odd), and lines and rigid motions are 
 
 ```rust
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
-use seagrass_math::prelude::*;
+
+use nalgebra::Vector3;
+use seagrass_math::{Flector, Motor, Multivector, Pga3};
 
 let point = Multivector::<f64, Pga3>::new_point;
 let plane = Multivector::<f64, Pga3>::new_plane;
@@ -217,17 +223,17 @@ let through: Flector<f64, Pga3> = &a & &b & &c;
 assert_eq!(through, plane(-7.0, -3.0, 4.0, 1.0));
 
 // Rigid motions are motors. `*` composes them right to left, like matrices,
-// and `/` applies one with the sandwich product M x M̃.
+// and `apply` applies one with the sandwich product M x M̃.
 let rotate = Motor::<f64, Pga3>::new_rotation_motor(0.0, 0.0, FRAC_PI_2); // 90° about the z axis
 let translate = Motor::<f64, Pga3>::new_translation_motor(0.0, 0.0, 5.0);
 let motor = &translate * &rotate;
 
-let p = &motor / point(1.0, 0.0, 0.0);
+let p = motor.apply(&point(1.0, 0.0, 0.0));
 assert!((p.point_to_euclidean() - Vector3::new(0.0, 1.0, 5.0)).norm() < 1e-12);
 
 // Screw interpolation: exp(½·log M) moves exactly halfway along the same motion.
 let halfway = (motor.log() * 0.5).exp();
-let q = &halfway / point(1.0, 0.0, 0.0);
+let q = halfway.apply(&point(1.0, 0.0, 0.0));
 assert!((q.point_to_euclidean() - Vector3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 2.5)).norm() < 1e-12);
 ```
 
@@ -236,15 +242,16 @@ assert!((q.point_to_euclidean() - Vector3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 2.5
 Projection is a motor, a join, and a meet, with no projection matrix involved.
 
 ```rust
-use seagrass_math::prelude::*;
+use nalgebra::Vector3;
+use seagrass_math::{Motor, Multivector, Pga3};
 
 let eye = Multivector::<f64, Pga3>::new_point(0.0, 0.0, -1.0);
 let image_plane = Multivector::<f64, Pga3>::new_plane(0.0, 0.0, 1.0, 0.0); // z = 0
 let view = Motor::<f64, Pga3>::new_translation_motor(-3.0, -3.0, 0.0);      // world to camera space
 
-let point = &view / Multivector::<f64, Pga3>::new_point(3.0, 6.0, 2.0); // 1. move into camera space
-let ray = &eye & &point;                                                // 2. join: the line through eye and point
-let pixel = ray ^ &image_plane;                                         // 3. meet: where that line hits the image
+let point = view.apply(&Multivector::<f64, Pga3>::new_point(3.0, 6.0, 2.0)); // 1. move into camera space
+let ray = &eye & &point;                                                     // 2. join: the line through eye and point
+let pixel = ray ^ &image_plane;                                              // 3. meet: where that line hits the image
 
 assert!((pixel.point_to_euclidean() - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-12);
 ```
@@ -254,14 +261,15 @@ assert!((pixel.point_to_euclidean() - Vector3::new(0.0, 1.0, 0.0)).norm() < 1e-1
 Motors convert to and from homogeneous matrices, and the inverse matrix falls out of the same closed-form expression ([how](ARCHITECTURE.md#sandwiches-and-matrices)), so no matrix inversion runs. Motors also convert from quaternions and to nalgebra dual quaternions.
 
 ```rust
-use seagrass_math::prelude::*;
+use nalgebra::{Matrix4, Vector3};
+use seagrass_math::{Motor, Pga3};
 
 let m = Matrix4::new_translation(&Vector3::new(1.0, 2.0, 3.0)) * Matrix4::from_euler_angles(0.3, -0.2, 1.1);
 let motor = Motor::<f64, Pga3>::from(m);
 
-let (forward, inverse) = motor.to_homogeneous_transformation_matrices();
-assert!((forward - m).norm() < 1e-12);
-assert!((forward * inverse - Matrix4::identity()).norm() < 1e-12);
+let matrices = motor.to_homogeneous_transformation_matrices();
+assert!((matrices.forward - m).norm() < 1e-12);
+assert!((matrices.forward * matrices.inverse - Matrix4::identity()).norm() < 1e-12);
 ```
 
 ### Millions of values at once
@@ -269,7 +277,8 @@ assert!((forward * inverse - Matrix4::identity()).norm() < 1e-12);
 A `Batch` holds many values that share one set of blades, stored as one array per blade, and runs each product's plan once for the whole batch. A `Backend` decides where that happens: `CpuBackend` on one thread or, with the `rayon` feature, on every core; `SimdBackend` (the `simd` feature) the same way with explicit SIMD instructions; and `GpuBackend` (the `gpu` feature) on a GPU in `f32`. The same code runs on any of them.
 
 ```rust
-use seagrass_math::prelude::*;
+use nalgebra::Vector3;
+use seagrass_math::{Backend, Batch, CpuBackend, Motor, Pga3};
 
 // Moves every point by its own motor, on any backend.
 fn move_points<B: Backend<f32>>(backend: &B, motors: &Batch<f32, Pga3>, points: &Batch<f32, Pga3>) -> Batch<f32, Pga3> {
@@ -284,7 +293,7 @@ let points = Batch::<f32, Pga3>::from_points(&vec![Vector3::new(0.0, 1.0, 0.0); 
 let moved = move_points(&CpuBackend::parallel(), &motors, &points);
 assert_eq!(moved.points_to_euclidean()[3], Vector3::new(3.0, 1.0, 0.0));
 // With the `simd` feature: move_points(&SimdBackend::parallel(), &motors, &points)
-// With the `gpu` feature: move_points(&GpuBackend::new()?, &motors, &points)
+// With the `gpu` feature: move_points(&GpuBackend::try_new()?, &motors, &points)
 ```
 
 On the GPU, products queue into one submission and their results stay in device memory until downloaded, so a chain of products never crosses the bus. Batches below 20,000 elements stay on the CPU, where they are faster ([benchmarks](BENCHMARKS.md#batches-on-the-gpu-and-the-cpu)). The GPU backend tries Vulkan first, then Metal, DX12, and OpenGL; set `WGPU_BACKEND` to choose.
@@ -304,7 +313,7 @@ Every backend also keeps only the grades you ask for (`product_kept`, `sandwich_
 | `BladeIndex`              | A basis blade, with constants `BladeIndex::E1` to `BladeIndex::E123456`    |
 | `Signature<P, Q, R>`, `Dynamic<B>` | Compile-time and runtime metrics                                  |
 
-Products of typed values are typed: a motor times a motor is a motor, a motor times a flector is a flector, and a motor applied to a flector with `/` is a flector. Mixing a typed value with a plain multivector gives a plain multivector, and `Typed::new` (or `try_from`) checks the parity of a plain one.
+Products of typed values are typed: a motor times a motor is a motor, a motor times a flector is a flector, and a motor applied to a flector with `apply` is a flector. Mixing a typed value with a plain multivector gives a plain multivector, and `Typed::try_new` (or `try_from`) checks the parity of a plain one.
 
 ### Operators
 
@@ -320,7 +329,6 @@ Products of typed values are typed: a motor times a motor is a motor, a motor ti
 | `-a`                               | Negation                                                                 |
 | `a + b`, `a - b`                   | Sum and difference                                                       |
 | `a + s`, `a - s`, `a * s`, `a / s` | Arithmetic with a scalar `s: T`                                          |
-| `m / x`                            | Sandwich product: applies the motor, flector, or versor `m` to `x`       |
 
 Binary operators accept owned values or references, so `&a * &b` multiplies without moving either operand. Each operator forwards to a named trait method, such as `GeometricProduct::geometric_product`, for generic code. Operands with different runtime metrics panic.
 
@@ -349,8 +357,8 @@ Other helpers include `get(index)`, `scalar()`, and `pseudoscalar()` for coeffic
 | Type                       | Highlights                                                                                                                                       |
 |----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
 | `Multivector<T, Pga3>`     | `new_point`, `new_homogeneous_point`, `new_plane`, `new_line`, `new_ideal_line`, `new_motor`, `point_to_euclidean`, `point_to_homogeneous`, `raw` |
-| `Motor<T, Pga3>`           | `new_rotation_motor`, `new_translation_motor`, `new_combined_motor`, `from_quaternion`, `log`, `From<Matrix4>`, `to_homogeneous_transformation_matrices`, `to_dual_quaternion` |
-| `Flector<T, Pga3>`         | `from_point`, `from_plane`, `from_origin_plane`, `From<Matrix4>`, `to_homogeneous_transformation_matrices`                                         |
+| `Motor<T, Pga3>`           | `new_rotation_motor`, `new_translation_motor`, `new_combined_motor`, `from_quaternion`, `log`, `from_homogeneous_matrix` (`From<Matrix4>`), `to_homogeneous_transformation_matrices`, `to_dual_quaternion` |
+| `Flector<T, Pga3>`         | `from_point`, `from_plane`, `from_origin_plane`, `from_homogeneous_matrix` (`From<Matrix4>`), `to_homogeneous_transformation_matrices`             |
 
 `new_point` and `new_plane` return flectors, while `new_line`, `new_ideal_line`, and `new_motor` return motors.
 

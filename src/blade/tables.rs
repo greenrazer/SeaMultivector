@@ -11,11 +11,11 @@
 pub(crate) const EVEN: u64 = 0x9669_6996_6996_9669;
 
 /// Blades that reversion negates: grade g with g(g - 1)/2 odd, i.e. grades 2 and 3 modulo 4.
-pub(crate) const REVERSE_SIGNS: u64 = 0x8117_177E_177E_7EE8;
+pub(crate) const REVERSE_SIGNS: u64 = 0x8117_177e_177e_7ee8;
 
 /// Blades that Clifford conjugation negates: grade g with g(g + 1)/2 odd, i.e. grades 1 and 2
 /// modulo 4. It is reversion combined with grade involution.
-pub(crate) const CONJUGATE_SIGNS: u64 = 0xE881_8117_8117_177E;
+pub(crate) const CONJUGATE_SIGNS: u64 = 0xe881_8117_8117_177e;
 
 /// `GRADE[g]` holds the blades of grade g.
 pub(crate) const GRADE: [u64; 7] = [
@@ -51,13 +51,13 @@ pub(crate) const GRADE_SETS: [u64; 128] = {
 /// the index is set, so the pattern is runs of 2^(k-1) zeros and ones. `CONTAINS[0]` is every
 /// blade.
 pub(crate) const CONTAINS: [u64; 7] = [
-    0xFFFF_FFFF_FFFF_FFFF,
-    0xAAAA_AAAA_AAAA_AAAA,
-    0xCCCC_CCCC_CCCC_CCCC,
-    0xF0F0_F0F0_F0F0_F0F0,
-    0xFF00_FF00_FF00_FF00,
-    0xFFFF_0000_FFFF_0000,
-    0xFFFF_FFFF_0000_0000,
+    0xffff_ffff_ffff_ffff,
+    0xaaaa_aaaa_aaaa_aaaa,
+    0xcccc_cccc_cccc_cccc,
+    0xf0f0_f0f0_f0f0_f0f0,
+    0xff00_ff00_ff00_ff00,
+    0xffff_0000_ffff_0000,
+    0xffff_ffff_0000_0000,
 ];
 
 /// `REORDER[k]` holds the blades that contain a basis vector numbered above k.
@@ -183,8 +183,8 @@ mod tests {
         for (s, mask) in GRADE_SETS.iter().enumerate() {
             assert_eq!(*mask, grade_mask(|g| s >> g & 1 == 1), "grades {s:#b}");
         }
-        assert_eq!(GRADE_SETS[0b1100_1100 & 0x7F], REVERSE_SIGNS);
-        assert_eq!(GRADE_SETS[0b0110_0110 & 0x7F], CONJUGATE_SIGNS);
+        assert_eq!(GRADE_SETS[0b1100_1100 & 0x7f], REVERSE_SIGNS);
+        assert_eq!(GRADE_SETS[0b0110_0110 & 0x7f], CONJUGATE_SIGNS);
     }
 
     #[test]
@@ -204,13 +204,13 @@ mod tests {
     fn derived_complement_and_dual_signs_match_the_literals() {
         let literals = [
             (3, 0x24, 0x24, 0x33),
-            (4, 0x4D24, 0x24B2, 0x33CC),
-            (5, 0x24B2_4D24, 0x24B2_4D24, 0x33CC_33CC),
+            (4, 0x4d24, 0x24b2, 0x33cc),
+            (5, 0x24b2_4d24, 0x24b2_4d24, 0x33cc_33cc),
             (
                 6,
-                0x4D24_DB4D_24B2_4D24,
-                0x24B2_4D24_B2DB_24B2,
-                0x33CC_33CC_CC33_CC33,
+                0x4d24_db4d_24b2_4d24,
+                0x24b2_4d24_b2db_24b2,
+                0x33cc_33cc_cc33_cc33,
             ),
         ];
         for (dim, right, left, dual) in literals {

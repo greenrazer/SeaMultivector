@@ -3,8 +3,8 @@
 
 use std::f64::consts::TAU;
 
-use nalgebra::{Matrix3x4, Matrix4x3, Vector4};
-use seagrass_math::prelude::*;
+use nalgebra::{Matrix3x4, Matrix4, Matrix4x3, Vector3, Vector4};
+use seagrass_math::{Flector, Motor, Multivector, Pga3, RawPga3, TransformationMatrices};
 
 /// Tolerance of the original `assert_approx_eq_vec3` helper.
 const VEC3_TOLERANCE: f64 = 1e-15;
@@ -43,8 +43,14 @@ fn assert_mat4_approx_eq(left: Matrix4<f64>, right: Matrix4<f64>) {
 /// Both multivectors must store exactly the same basis blades, and every coefficient must
 /// agree within `MV_TOLERANCE`.
 fn assert_mv_approx_eq(left: Multivector<f64, Pga3>, right: Multivector<f64, Pga3>) {
-    let (left_blades, left_coefficients) = left.raw();
-    let (right_blades, right_coefficients) = right.raw();
+    let RawPga3 {
+        blades: left_blades,
+        coefficients: left_coefficients,
+    } = left.raw();
+    let RawPga3 {
+        blades: right_blades,
+        coefficients: right_coefficients,
+    } = right.raw();
     assert_eq!(left_blades, right_blades, "{left:?} != {right:?}");
     for (l, r) in left_coefficients.iter().zip(&right_coefficients) {
         assert!((l - r).abs() < MV_TOLERANCE, "{left:?} != {right:?}");
@@ -222,7 +228,7 @@ mod multivector {
             let c = p1 & p2 & p3;
             let out = Multivector::<_, Pga3>::new_plane(x, y, z, w);
 
-            assert_eq!(c, out);
+            assert_eq!(c, out, "the join of three points is the plane through them");
         }
     }
 
@@ -362,12 +368,19 @@ mod motor_matrix {
             let r = Multivector::<_, Pga3>::new_motor(&l, amount);
 
             let p_trans = &r * &p * r.inverse();
-            let (m, m_inv) = r.to_homogeneous_transformation_matrices();
+            let TransformationMatrices {
+                forward: m,
+                inverse: m_inv,
+            } = r.to_homogeneous_transformation_matrices();
             let p_homo_trans = m * p.point_to_homogeneous();
 
             assert_vec4_approx_eq(p_homo_trans, p_trans.point_to_homogeneous());
-            assert_eq!(m * m_inv, Matrix4::identity());
-            assert_eq!(m * m_inv, m_inv * m);
+            assert_eq!(
+                m * m_inv,
+                Matrix4::identity(),
+                "the inverse matrix undoes the motor"
+            );
+            assert_eq!(m * m_inv, m_inv * m, "a matrix commutes with its inverse");
         }
     }
 
@@ -383,7 +396,10 @@ mod motor_matrix {
         let p_trans1 = &r1 * &p * r1.inverse();
         let p_trans2 = &r2 * &p * r2.inverse();
 
-        let (m1, m1_inv) = r1.to_homogeneous_transformation_matrices();
+        let TransformationMatrices {
+            forward: m1,
+            inverse: m1_inv,
+        } = r1.to_homogeneous_transformation_matrices();
 
         let p_homo_trans1 = m1 * p.point_to_homogeneous();
         let p_homo_trans2 = m1_inv * p.point_to_homogeneous();
@@ -406,7 +422,10 @@ mod motor_matrix {
             let r = Multivector::<_, Pga3>::new_motor(&l, angle);
 
             let p_trans = &r * &p * r.inverse();
-            let (m, m_inv) = r.to_homogeneous_transformation_matrices();
+            let TransformationMatrices {
+                forward: m,
+                inverse: m_inv,
+            } = r.to_homogeneous_transformation_matrices();
             let p_homo_trans = m * p.point_to_homogeneous();
 
             assert_vec4_approx_eq(p_homo_trans, p_trans.point_to_homogeneous());
@@ -427,7 +446,10 @@ mod motor_matrix {
         let p_trans1 = &r1 * &p * r1.inverse();
         let p_trans2 = &r2 * &p * r2.inverse();
 
-        let (m1, m1_inv) = r1.to_homogeneous_transformation_matrices();
+        let TransformationMatrices {
+            forward: m1,
+            inverse: m1_inv,
+        } = r1.to_homogeneous_transformation_matrices();
 
         let p_homo_trans1 = m1 * p.point_to_homogeneous();
         let p_homo_trans2 = m1_inv * p.point_to_homogeneous();
@@ -566,7 +588,7 @@ mod motor_from_matrix {
             let p_vec = p.point_to_homogeneous();
 
             let p_mat = rot_mat * p_vec;
-            let p_mv = rot_quat / p;
+            let p_mv = rot_quat.apply(&p);
 
             assert_vec4_approx_eq(p_mv.point_to_homogeneous(), p_mat);
         }
@@ -584,7 +606,7 @@ mod motor_from_matrix {
         let p_vec = p.point_to_homogeneous();
 
         let p_mat = full_mat * p_vec;
-        let p_mv = trans_mot / p;
+        let p_mv = trans_mot.apply(&p);
 
         assert_vec4_approx_eq(p_mv.point_to_homogeneous(), p_mat);
     }
@@ -623,7 +645,7 @@ mod motor_sandwich_product {
             let camera_trans = camera_motor(translation_dir, -3.0, rotation_axis, -TAU / 4.0);
 
             let scene_point = Multivector::<_, Pga3>::new_point(0.0, 3.0, 2.0);
-            let scene_point_trans = camera_trans / scene_point;
+            let scene_point_trans = camera_trans.apply(&scene_point);
 
             assert_vec3_approx_eq(scene_point_trans.point_to_euclidean(), expected);
         }
@@ -667,11 +689,14 @@ mod flector_matrix {
 
         let f = Multivector::<_, Pga3>::new_plane(0.0, 1.0, 0.0, 0.0);
 
-        let (m, m_inv) = f.to_homogeneous_transformation_matrices();
+        let TransformationMatrices {
+            forward: m,
+            inverse: m_inv,
+        } = f.to_homogeneous_transformation_matrices();
 
         let p_mat_homo = m * p.point_to_homogeneous();
 
-        let p_trans = &f / &p;
+        let p_trans = f.apply(&p);
         let p_trans_homo = p_trans.point_to_homogeneous();
 
         assert_vec4_approx_eq(p_mat_homo, p_trans_homo);
@@ -691,11 +716,14 @@ mod flector_matrix {
         let mut f = Multivector::<_, Pga3>::new_plane(1.2, 3.2342, 5.534, 2.775);
         f.normalize();
 
-        let (m, m_inv) = f.to_homogeneous_transformation_matrices();
+        let TransformationMatrices {
+            forward: m,
+            inverse: m_inv,
+        } = f.to_homogeneous_transformation_matrices();
 
         let p_mat_homo = m * p.point_to_homogeneous();
 
-        let p_trans = &f / &p;
+        let p_trans = f.apply(&p);
         let p_trans_homo = p_trans.point_to_homogeneous();
 
         assert_vec4_approx_eq(p_mat_homo, p_trans_homo);
@@ -719,17 +747,20 @@ mod flector_matrix {
 
             let f = Multivector::<_, Pga3>::new_point(fx, fy, fz);
 
-            let (m, m_inv) = f.to_homogeneous_transformation_matrices();
+            let TransformationMatrices {
+                forward: m,
+                inverse: m_inv,
+            } = f.to_homogeneous_transformation_matrices();
 
             let p_mat_homo = m * p.point_to_homogeneous();
 
-            let p_trans = &f / &p;
+            let p_trans = f.apply(&p);
             let p_trans_homo = p_trans.point_to_homogeneous();
 
             assert_vec4_approx_eq(p_mat_homo, expected);
             assert_vec4_approx_eq(p_mat_homo, p_trans_homo);
             assert_mat4_approx_eq(m * m_inv, Matrix4::identity());
-            assert_eq!(m * m_inv, m_inv * m);
+            assert_eq!(m * m_inv, m_inv * m, "a matrix commutes with its inverse");
         }
     }
 }
@@ -743,7 +774,7 @@ mod flector_from_matrix {
     fn flector_from_plane_matrix3_recovers_plane() {
         let f = Multivector::<_, Pga3>::new_plane(-1.0, 2.0, 3.0, 0.0);
 
-        let (m, _) = f.to_homogeneous_transformation_matrices();
+        let m = f.to_homogeneous_transformation_matrices().forward;
 
         let pm = Matrix3x4::<f64>::identity() * m * Matrix4x3::identity();
         let fout = Flector::<_, Pga3>::from(pm);
@@ -760,7 +791,7 @@ mod flector_from_matrix {
             Multivector::<_, Pga3>::new_plane(-3.5, 12.3, -2.5, 1e-15),
         ];
         for p in cases {
-            let (m, _) = p.to_homogeneous_transformation_matrices();
+            let m = p.to_homogeneous_transformation_matrices().forward;
 
             let pfout = Flector::<_, Pga3>::from(m);
 
@@ -783,9 +814,9 @@ mod flector_from_matrix {
             p.normalize();
 
             let wm = w.point_to_homogeneous();
-            let (m, _) = p.to_homogeneous_transformation_matrices();
+            let m = p.to_homogeneous_transformation_matrices().forward;
 
-            let out_mv = p / w;
+            let out_mv = p.apply(&w);
             let out_mat = m * wm;
 
             assert_vec4_approx_eq(out_mat, out_mv.point_to_homogeneous());

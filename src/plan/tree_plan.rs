@@ -8,11 +8,13 @@
 //! not by the product.
 
 use std::collections::HashMap;
+use std::mem;
 
-use super::tree::{Task, output_leaves, tasks};
+use super::tree::{self, Task};
 use super::{Op, PlanBytes, PlanEntry};
 use crate::blade::{BladeIndex, BladeSet, BladeTree, Grades};
 use crate::error::PlanError;
+use crate::metric::Chunks;
 
 /// What a leaf plan depends on: the product, chunk 0's sub-signature, the two leaf words, the
 /// output leaf's word (whose ranks name the leaf's outputs), whether the plan leaves out the
@@ -141,9 +143,9 @@ impl TreePlan {
     where
         BladeTree<N>: BladeSet,
     {
-        let (tasks, _) = tasks(op, kept, signature, lhs, rhs, cap)?;
-        let leaf_signature = crate::metric::Chunks::of(N, signature).signatures[0];
-        let words = output_leaves(&tasks);
+        let (tasks, _) = tree::tasks(op, kept, signature, lhs, rhs, cap)?;
+        let leaf_signature = Chunks::of(N, signature).signatures[0];
+        let words = tree::output_leaves(&tasks);
         let (lhs_words, rhs_words) = (lhs.leaf_words(), rhs.leaf_words());
         let mut ids: HashMap<LeafPlanKey, u32> = HashMap::new();
         let mut leaf_plans = Vec::new();
@@ -252,10 +254,10 @@ impl TreePlan {
 impl PlanBytes for TreePlan {
     fn bytes(&self) -> usize {
         let entries: usize = self.leaf_plans.iter().map(|p| p.entries.len()).sum();
-        self.leaves.len() * std::mem::size_of::<TreeLeaf>()
-            + self.tasks.len() * std::mem::size_of::<TreeTask>()
-            + entries * std::mem::size_of::<LeafEntry>()
-            + (self.lhs_leaves.len() + self.rhs_leaves.len()) * std::mem::size_of::<(u32, u32)>()
+        self.leaves.len() * mem::size_of::<TreeLeaf>()
+            + self.tasks.len() * mem::size_of::<TreeTask>()
+            + entries * mem::size_of::<LeafEntry>()
+            + (self.lhs_leaves.len() + self.rhs_leaves.len()) * mem::size_of::<(u32, u32)>()
     }
 }
 
@@ -284,11 +286,11 @@ fn leaf_entries(task: &Task, key: LeafPlanKey) -> Vec<LeafEntry> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
     use crate::blade::sealed::Sealed;
-    use crate::plan::{ENTRY_CAP, Slot, tree::plan_product};
+    use crate::plan::{ENTRY_CAP, Slot};
 
     /// The tree plan's multiply-adds, entry by entry: per output slot, the signed pairs of slots.
     fn expand<const N: u8>(plan: &TreePlan) -> BTreeMap<u32, Vec<(u32, u32, bool)>> {
@@ -323,7 +325,7 @@ mod tests {
             *state ^= *state << 17;
             *state
         };
-        let mut blades = std::collections::BTreeSet::new();
+        let mut blades = BTreeSet::new();
         for _ in 0..1 + next() % 25 {
             let mut bits = 0_u32;
             for _ in 0..next() % 4 {
@@ -338,7 +340,7 @@ mod tests {
     where
         BladeTree<N>: BladeSet,
     {
-        let mut state = 0x1F83_D9AB_FB41_BD6B ^ u64::from(N);
+        let mut state = 0x1f83_d9ab_fb41_bd6b ^ u64::from(N);
         let ops = [
             Op::Geometric,
             Op::Outer,
@@ -352,7 +354,8 @@ mod tests {
             let q = ((state >> 8) % (u64::from(N - p) + 1)) as u8;
             let signature = [p, q, N - p - q];
             for op in ops {
-                let flat = plan_product(op, Grades::ALL, signature, &a, &b, ENTRY_CAP).unwrap();
+                let flat =
+                    tree::plan_product(op, Grades::ALL, signature, &a, &b, ENTRY_CAP).unwrap();
                 let tree = TreePlan::build(op, Grades::ALL, signature, &a, &b, ENTRY_CAP).unwrap();
                 let mut expected: BTreeMap<u32, Vec<(u32, u32, bool)>> = BTreeMap::new();
                 for (slot, entries) in flat.outputs().enumerate() {
@@ -400,7 +403,7 @@ mod tests {
         where
             BladeTree<N>: BladeSet,
         {
-            let mut state = 0x6A09_E667_F3BC_C909 ^ u64::from(N);
+            let mut state = 0x6a09_e667_f3bc_c909 ^ u64::from(N);
             for case in 0..cases {
                 let (a, b) = (random_set::<N>(&mut state), random_set::<N>(&mut state));
                 let signature = [N - 1, 1, 0];
@@ -408,9 +411,10 @@ mod tests {
                     .iter()
                     .map(|blade| Grades::REVERSION.contains(blade.grade()))
                     .collect();
-                let flat = plan_product(Op::Geometric, Grades::ALL, signature, &a, &b, ENTRY_CAP)
-                    .unwrap()
-                    .with_rhs_signs_flipped(&reversed);
+                let flat =
+                    tree::plan_product(Op::Geometric, Grades::ALL, signature, &a, &b, ENTRY_CAP)
+                        .unwrap()
+                        .with_rhs_signs_flipped(&reversed);
                 let tree =
                     TreePlan::build(Op::Geometric, Grades::ALL, signature, &a, &b, ENTRY_CAP)
                         .unwrap()
@@ -430,7 +434,7 @@ mod tests {
                 let within = BladeTree::<N>::from_sorted(
                     flat.output()
                         .iter()
-                        .filter(|blade| blade.bits().wrapping_mul(0x9E37) & 4 == 0),
+                        .filter(|blade| blade.bits().wrapping_mul(0x9e37) & 4 == 0),
                 );
                 let tree = TreePlan::build_within(
                     Op::Geometric,

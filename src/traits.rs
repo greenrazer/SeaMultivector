@@ -1,4 +1,5 @@
-//! The products as named operations, for generic code. Each operator forwards to one of these.
+//! The products as named operations, for generic code. Each operator forwards to one of these,
+//! and [`SandwichProduct`] has no operator: call it, or [`Typed::apply`](crate::Typed::apply).
 //!
 //! | Operator | Trait |
 //! |---|---|
@@ -8,14 +9,13 @@
 //! | `a \| b` | [`InnerProduct`] |
 //! | `a << b` | [`LeftContraction`] |
 //! | `a >> b` | [`RightContraction`] |
-//! | `m / x` | [`SandwichProduct`] (on [`Typed`](crate::Typed) values) |
 
 /// The geometric product, `a * b`.
 ///
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use seagrass_math::{BladeIndex, Euclid3, GeometricProduct, Multivector};
 ///
 /// let e1 = Multivector::<f64, Euclid3>::basis(Euclid3::default(), BladeIndex::E1);
 /// let e2 = Multivector::<f64, Euclid3>::basis(Euclid3::default(), BladeIndex::E2);
@@ -26,6 +26,7 @@ pub trait GeometricProduct<Rhs = Self> {
     type Output;
 
     /// The geometric product of `self` and `rhs`.
+    #[must_use]
     fn geometric_product(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -34,7 +35,9 @@ pub trait GeometricProduct<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// assert_eq!((mv("e1") ^ mv("e2")).to_string(), "3,0,0>e12");
@@ -45,6 +48,7 @@ pub trait OuterProduct<Rhs = Self> {
     type Output;
 
     /// The outer product of `self` and `rhs`.
+    #[must_use]
     fn outer_product(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -54,7 +58,9 @@ pub trait OuterProduct<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{BladeIndex, Euclid3, Multivector};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// assert_eq!((mv("e1") | mv("e12")).get(BladeIndex::E2), 1.0);
@@ -65,6 +71,7 @@ pub trait InnerProduct<Rhs = Self> {
     type Output;
 
     /// The inner product of `self` and `rhs`.
+    #[must_use]
     fn inner_product(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -73,7 +80,9 @@ pub trait InnerProduct<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// assert_eq!((mv("e1") << mv("e12")).to_string(), "3,0,0>e2");
@@ -84,6 +93,7 @@ pub trait LeftContraction<Rhs = Self> {
     type Output;
 
     /// The left contraction of `rhs` by `self`.
+    #[must_use]
     fn left_contraction(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -92,7 +102,9 @@ pub trait LeftContraction<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// assert_eq!((mv("e12") >> mv("e2")).to_string(), "3,0,0>e1");
@@ -102,6 +114,7 @@ pub trait RightContraction<Rhs = Self> {
     type Output;
 
     /// The right contraction of `self` by `rhs`.
+    #[must_use]
     fn right_contraction(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -111,7 +124,9 @@ pub trait RightContraction<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// // Two planes through the origin meet in a line: e12 and e23 share the e2 direction.
@@ -122,6 +137,7 @@ pub trait RegressiveProduct<Rhs = Self> {
     type Output;
 
     /// The regressive product of `self` and `rhs`.
+    #[must_use]
     fn regressive_product(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -130,7 +146,9 @@ pub trait RegressiveProduct<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector, ScalarProduct};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// assert_eq!(mv("1 + 2e1 + e12").scalar_product(&mv("3 + 4e1 + e12")), 10.0);
@@ -140,6 +158,7 @@ pub trait ScalarProduct<Rhs = Self> {
     type Output;
 
     /// The scalar part of `self * rhs`.
+    #[must_use]
     fn scalar_product(&self, rhs: &Rhs) -> Self::Output;
 }
 
@@ -148,7 +167,9 @@ pub trait ScalarProduct<Rhs = Self> {
 /// # Examples
 ///
 /// ```
-/// use seagrass_math::prelude::*;
+/// use std::str::FromStr;
+///
+/// use seagrass_math::{Euclid3, Multivector, SandwichProduct};
 ///
 /// let mv = |s: &str| Multivector::<f64, Euclid3>::from_str(s).unwrap();
 /// // e1 e2 e1 = -e2; the reflection in the plane orthogonal to e1 is the negated sandwich.
@@ -159,5 +180,6 @@ pub trait SandwichProduct<Rhs = Self> {
     type Output;
 
     /// `self * rhs * reverse(self)`, computed without building the reverse.
+    #[must_use]
     fn sandwich_product(&self, rhs: &Rhs) -> Self::Output;
 }
