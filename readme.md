@@ -202,6 +202,10 @@ turned.simplify();
 assert_eq!(turned, up(c("3e_16")));
 ```
 
+[`examples/quadrics.rs`](examples/quadrics.rs) puts QCGA to work. It fits an ellipsoid, a hyperboloid, and a saddle through nine points each with one chain of outer products, `dual(Io ^ p1 ^ ... ^ p9)`, and no linear solve, then ray traces them: a ray is a parabola in the 15D space, so three batched inner products per quadric give every ray's hit. `cargo run --release --example quadrics` writes the image to `target/quadrics.bmp`.
+
+[`examples/paths.rs`](examples/paths.rs) uses all 18 dimensions with every basis vector null, signature (0, 0, 18), which is the Grassmann algebra. It decides whether a graph has a simple path on 18 vertices: each vertex gets a random vector, a walk becomes the outer product of its vertices' vectors, and a walk that repeats a vertex is zero, so the sum over all walks keeps only the simple paths. That takes 17 batched outer products, under a second on one thread for a graph where depth-first search gives up and colour coding would need three weeks. `cargo run --release --example paths` prints the comparison.
+
 A product's plan lists every multiply-add, so plans are capped at 2²⁴ entries; `try_product` returns `PlanError::TooLarge` where the operators would panic. Products that keep only some grades, such as `a.product_kept(Product::Geometric, &b, Grades::only(2))`, plan only those grades: in 18D a bivector times a bivector keeping grade 2 has 4,896 multiply-adds instead of 23,409.
 
 ### Projective geometry for graphics
