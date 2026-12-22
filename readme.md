@@ -168,6 +168,8 @@ assert_eq!(distance_squared, 25.0);
 
 [`examples/orbits.rs`](examples/orbits.rs) shows that every orbit is the shadow of a circle in 4D. The circle's plane is one bivector, whose two halves are the angular momentum and the eccentricity, and a 4D rotor that tilts it turns a comet's orbit into a planet's, or into a straight fall into the Sun and back. `cargo run --release --example orbits` checks this against a simulation of Newton's law and writes `target/orbits.bmp`.
 
+[`examples/penrose.rs`](examples/penrose.rs) is a short film that shows where a Penrose tiling comes from. Stack cubes under a tilted sheet of glass, look straight down at the glass, and the steps of the stack look like flat tiles, one shape for each pair of the cubes' directions. Give the cubes five directions instead of three, tilt the glass with a 5D rotor until all five look alike, and the tiles are a Penrose tiling. The glass's unit bivector gives every shape: the size of a coefficient is the area of one tile, its square is the share of the glass that shape covers, and the ten shares add up to 1. `cargo run --release --example penrose` checks the finished tiling against de Bruijn's pentagrid and writes `target/penrose.mp4`. Encoding requires FFmpeg with libass and libx264 on PATH.
+
 ### Up to 18 dimensions
 
 Larger models work the same way. In quadric conformal geometric algebra, R⁹˒⁶, every quadric surface of space is a single vector, and in the conformal model of R¹⁶, (17, 1, 0), rotors move points as they do in 3D.
