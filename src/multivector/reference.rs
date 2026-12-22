@@ -295,11 +295,9 @@ pub(crate) fn sandwich_plan_only<T: Coefficient, M: Metric>(
         &m.blades,
         &x.blades,
         |plan: &Sandwich<M::Bits>| {
-            Multivector::from_raw(
-                m.metric,
-                plan.output().clone(),
-                plan.run(&m.coefficients, &x.coefficients),
-            )
+            let mut out = Multivector::zeros(m.metric, plan.output().clone());
+            plan.run_into(&m.coefficients, &x.coefficients, &mut out.coefficients);
+            out
         },
     )
 }
@@ -886,11 +884,9 @@ mod tests {
             );
             assert!(matches!(merged, Sandwich::Merged(_)), "case {case}: merged");
             let run = |plan: &Sandwich<BladeTree<16>>| {
-                Multivector::from_raw(
-                    metric,
-                    plan.output().clone(),
-                    plan.run(&m.coefficients, &x.coefficients),
-                )
+                let mut out = Multivector::zeros(metric, plan.output().clone());
+                plan.run_into(&m.coefficients, &x.coefficients, &mut out.coefficients);
+                out
             };
             let (split, merged) = (run(&split), run(&merged));
             assert_near(&split, &merged, 1e-13, &format!("case {case}"));

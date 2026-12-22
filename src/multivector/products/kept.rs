@@ -66,11 +66,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
             &self.blades,
             &rhs.blades,
             |plan| {
-                Self::from_raw(
-                    self.metric,
-                    plan.output().clone(),
-                    plan.run(&self.coefficients, &rhs.coefficients),
-                )
+                let mut out = Self::zeros(self.metric, plan.output().clone());
+                plan.run_into(&self.coefficients, &rhs.coefficients, &mut out.coefficients);
+                out
             },
         )
     }
@@ -115,11 +113,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
         self.assert_same_metric(x);
         let mut out =
             plan::try_with_sandwich_plan(grades, &self.metric, &self.blades, &x.blades, |plan| {
-                Self::from_raw(
-                    self.metric,
-                    plan.output().clone(),
-                    plan.run(&self.coefficients, &x.coefficients),
-                )
+                let mut out = Self::zeros(self.metric, plan.output().clone());
+                plan.run_into(&self.coefficients, &x.coefficients, &mut out.coefficients);
+                out
             })?;
         if out.coefficients.iter().any(|c| c.is_zero()) {
             out.remove_zeros();

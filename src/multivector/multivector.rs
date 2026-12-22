@@ -70,6 +70,13 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
         }
     }
 
+    /// The value that stores a zero for each of `blades`, for a product to write into.
+    #[inline]
+    pub(crate) fn zeros(metric: M, blades: M::Bits) -> Self {
+        let len = blades.count_ones() as usize;
+        Self::from_raw(metric, blades, coefficient::zeros(len))
+    }
+
     /// The zero multivector, which stores no blades.
     ///
     /// # Examples
@@ -430,11 +437,9 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
             &self.blades,
             &rhs.blades,
             |plan| {
-                Self::from_raw(
-                    self.metric,
-                    plan.output().clone(),
-                    plan.run(&self.coefficients, &rhs.coefficients),
-                )
+                let mut out = Self::zeros(self.metric, plan.output().clone());
+                plan.run_into(&self.coefficients, &rhs.coefficients, &mut out.coefficients);
+                out
             },
         )
     }

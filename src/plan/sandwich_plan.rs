@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::{Op, PlanBytes, PlanEntry, PlanTerm, ProductPlan, Slot, TermOf, lookup};
 use crate::blade::sealed::Sealed;
 use crate::blade::{BladeSet, Grades};
-use crate::coefficient::{Coefficient, Coefficients};
+use crate::coefficient::{self, Coefficient};
 use crate::error::PlanError;
 
 /// A sandwich `M X reverse(M)` with fixed blade sets, as its cached plan has it.
@@ -78,12 +78,13 @@ impl<B: BladeSet> Sandwich<B> {
         }
     }
 
-    /// The output coefficients for a versor `m` and operand `x` with the plan's blade sets.
+    /// Writes the output coefficients for a versor `m` and operand `x` with the plan's blade sets
+    /// to `out`, which has one slot per output blade.
     #[inline]
-    pub(crate) fn run<T: Coefficient>(&self, m: &[T], x: &[T]) -> Coefficients<T> {
+    pub(crate) fn run_into<T: Coefficient>(&self, m: &[T], x: &[T], out: &mut [T]) {
         match self {
-            Self::Merged(plan) => plan.run(m, x),
-            Self::Split { first, second } => Self::run_split(first, second, m, x),
+            Self::Merged(plan) => plan.run_into(m, x, out),
+            Self::Split { first, second } => Self::run_split(first, second, (m, x), out),
         }
     }
 
@@ -93,10 +94,12 @@ impl<B: BladeSet> Sandwich<B> {
     fn run_split<T: Coefficient>(
         first: &ProductPlan<B>,
         second: &ProductPlan<B>,
-        m: &[T],
-        x: &[T],
-    ) -> Coefficients<T> {
-        second.run(&first.run(m, x), m)
+        (m, x): (&[T], &[T]),
+        out: &mut [T],
+    ) {
+        let mut middle = coefficient::zeros(first.output().count_ones() as usize);
+        first.run_into(m, x, &mut middle);
+        second.run_into(&middle, m, out);
     }
 }
 
@@ -226,10 +229,15 @@ impl<B: BladeSet> SandwichPlan<B> {
             .map(|range| &self.terms[range[0] as usize..range[1] as usize])
     }
 
-    /// The output coefficients for a versor `m` and operand `x` with the plan's blade sets.
+    /// Writes the output coefficients for a versor `m` and operand `x` with the plan's blade sets
+    /// to `out`, which has one slot per output blade.
     #[inline]
-    pub(crate) fn run<T: Coefficient>(&self, m: &[T], x: &[T]) -> Coefficients<T> {
-        let mut out = Coefficients::from_elem(T::zero(), self.offsets.len().saturating_sub(1));
+    pub(crate) fn run_into<T: Coefficient>(&self, m: &[T], x: &[T], out: &mut [T]) {
+        debug_assert_eq!(
+            out.len(),
+            self.output.count_ones() as usize,
+            "a plan writes one coefficient per output blade"
+        );
         let mut start = 0;
         let ends = self.offsets.get(1..).unwrap_or_default();
         for (slot, &end) in out.iter_mut().zip(ends) {
@@ -247,6 +255,5 @@ impl<B: BladeSet> SandwichPlan<B> {
             }
             *slot = sum;
         }
-        out
     }
 }

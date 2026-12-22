@@ -8,7 +8,7 @@ use super::BySign;
 use super::{Entry, EntryOf, Op, PlanBytes, PlanEntry, Slot};
 use crate::blade::sealed::Sealed;
 use crate::blade::{BladeIndex, BladeSet, Grades, WordSet};
-use crate::coefficient::{Coefficient, Coefficients};
+use crate::coefficient::Coefficient;
 use crate::metric::ProductConstants;
 
 /// The most entries a product plan may have: 2²⁴, 128 MiB of 8-byte entries. Plans of 3D to 6D
@@ -159,10 +159,15 @@ impl<B: BladeSet> ProductPlan<B> {
         &self.by_sign
     }
 
-    /// The output coefficients for operands with the plan's blade sets.
+    /// Writes the output coefficients for operands with the plan's blade sets to `out`, which has
+    /// one slot per output blade.
     #[inline]
-    pub(crate) fn run<T: Coefficient>(&self, lhs: &[T], rhs: &[T]) -> Coefficients<T> {
-        let mut out = Coefficients::from_elem(T::zero(), self.offsets.len() - 1);
+    pub(crate) fn run_into<T: Coefficient>(&self, lhs: &[T], rhs: &[T], out: &mut [T]) {
+        debug_assert_eq!(
+            out.len(),
+            self.output.count_ones() as usize,
+            "a plan writes one coefficient per output blade"
+        );
         let mut start = 0;
         for (slot, &end) in out.iter_mut().zip(&self.offsets[1..]) {
             let mut sum = T::zero();
@@ -177,7 +182,6 @@ impl<B: BladeSet> ProductPlan<B> {
             *slot = sum;
             start = end as usize;
         }
-        out
     }
 }
 
