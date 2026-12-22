@@ -33,6 +33,10 @@ These work on single values, so they have no backend to choose.
 | [robot_arm](robot_arm.rs) | solving six angles | 5.6 µs | **0.83 µs**, nalgebra `Isometry3` |
 | [fuel_tank](fuel_tank.rs) | per sample, with the search for a broken sensor | 26 µs | **0.16 µs**, normal equations, one fit |
 | [orbits](orbits.rs) | one place at a given time | 0.90 µs | **0.22 µs**, ellipse formulas |
+| [echoes](echoes.rs) | locate one source from six matched arrivals | 5.70 µs | **0.016 µs**, 3D normal equations |
+| [skewers](skewers.rs) | find the crossings for four wires | 2.83 µs | **0.26 µs**, 3D plane intersections |
+
+The last two rows are medians of three release runs and exclude rendering. For `echoes`, both methods use the same fixed microphone positions and start after echo matching. For `skewers`, both methods cover the same sweep through two, one and zero solutions.
 
 ## By library
 
