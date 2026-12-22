@@ -162,6 +162,12 @@ assert_eq!(distance_squared, 25.0);
 
 [`examples/four_algebras.rs`](examples/four_algebras.rs) runs one generic function in four algebras chosen by metric strings: it rotates a vector, translates a point, boosts an event, and dilates a conformal point.
 
+[`examples/rigid_bodies.rs`](examples/rigid_bodies.rs) is a physics engine written once for the signature (d, 0, 1): a thrown box tumbles, bounces, and comes to rest in 2D, 3D, and 4D, and only the type parameter changes, from `Pga2` to `Pga3` to `Pga4`. At rest it lies on an edge, a face, and a whole cube. `cargo run --release --example rigid_bodies` checks the tumble against the textbook matrix equations and writes `target/rigid_bodies.bmp`.
+
+[`examples/fuel_tank.rs`](examples/fuel_tank.rs) uses 4D to answer a 3D question: where the fuel surface in an aircraft's tank is, given only a few pressure sensors. A reading is the 4D point (x, y, z, pressure), the pressure field through four of them is their join, `&a & &b & &c & &d`, and the surface is where it reads zero, so there is no linear system to solve. The joins of every four sensors add up to the least squares fit, and show which sensor is stuck. `cargo run --release --example fuel_tank` flies a made-up flight and writes `target/fuel_tank.bmp`.
+
+[`examples/orbits.rs`](examples/orbits.rs) shows that every orbit is the shadow of a circle in 4D. The circle's plane is one bivector, whose two halves are the angular momentum and the eccentricity, and a 4D rotor that tilts it turns a comet's orbit into a planet's, or into a straight fall into the Sun and back. `cargo run --release --example orbits` checks this against a simulation of Newton's law and writes `target/orbits.bmp`.
+
 ### Up to 18 dimensions
 
 Larger models work the same way. In quadric conformal geometric algebra, R⁹˒⁶, every quadric surface of space is a single vector, and in the conformal model of R¹⁶, (17, 1, 0), rotors move points as they do in 3D.
@@ -240,6 +246,8 @@ let halfway = (motor.log() * 0.5).exp();
 let q = halfway.apply(&point(1.0, 0.0, 0.0));
 assert!((q.point_to_euclidean() - Vector3::new(FRAC_1_SQRT_2, FRAC_1_SQRT_2, 2.5)).norm() < 1e-12);
 ```
+
+[`examples/robot_arm.rs`](examples/robot_arm.rs) drives a six-joint arm whose whole description is six lines, each the join of two points on a joint's axis. Its Jacobian is those lines moved by the joints before them, and the error it corrects is the logarithm of a motor. `cargo run --release --example robot_arm` draws a flower with it, times it against nalgebra, and writes `target/robot_arm.bmp`.
 
 ### A pinhole camera in three operations
 

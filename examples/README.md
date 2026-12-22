@@ -21,6 +21,19 @@ Choose with `--backend cpu|simd|gpu`. The last column is the fastest non-GA meth
 
 ¹ Probably doesn't wait for the GPU to finish.
 
+## One value at a time
+
+These work on single values, so they have no backend to choose.
+
+| Example | Measured | Seagrass | Fastest other way |
+|---|---|---:|---:|
+| [rigid_bodies](rigid_bodies.rs) | one step in 2D | 1.4 µs | **0.04 µs**, matrices, rotation only |
+| | one step in 3D | 1.9 µs | **0.10 µs**, matrices, rotation only |
+| | one step in 4D | 3.2 µs | **0.15 µs**, matrices, rotation only |
+| [robot_arm](robot_arm.rs) | solving six angles | 5.6 µs | **0.83 µs**, nalgebra `Isometry3` |
+| [fuel_tank](fuel_tank.rs) | per sample, with the search for a broken sensor | 26 µs | **0.16 µs**, normal equations, one fit |
+| [orbits](orbits.rs) | one place at a given time | 0.90 µs | **0.22 µs**, ellipse formulas |
+
 ## By library
 
 One CPU thread, same kernel and size. n/a: algebra not supported. ≈: extrapolated.

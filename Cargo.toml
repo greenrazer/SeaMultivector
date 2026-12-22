@@ -125,3 +125,7 @@ format_push_string = "warn"
 [[example]]
 name = "gpu_bench"
 required-features = ["gpu", "rayon", "simd"]
+
+[[example]]
+name = "robot_arm"
+required-features = ["nalgebra"]
