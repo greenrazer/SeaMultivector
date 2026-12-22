@@ -304,7 +304,6 @@ mod tests {
     #[test]
     fn keeping_grades_brings_a_plan_under_the_cap() {
         let metric = Dynamic::<BladeTree<18>>::try_new(18, 0, 0).unwrap();
-        // 65 full leaves, as in the cap's own test: 65² · 4,096 pairs in all.
         let blades = (0..65_u32)
             .flat_map(|leaf| (0..64).map(move |k| (BladeIndex::new(leaf << 6 | k), 1.0)));
         let a = Multivector::from_blades(metric, blades).unwrap();

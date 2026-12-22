@@ -162,7 +162,6 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
             }
             pairs.push((index, value));
         }
-        // A stable sort keeps a repeated blade's values in the order they were given.
         pairs.sort_by_key(|(index, _)| *index);
         let mut indices: SmallVec<[BladeIndex; 16]> = SmallVec::new();
         let mut coefficients = Coefficients::new();

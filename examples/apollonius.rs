@@ -63,10 +63,6 @@ type Plane = Signature<3, 2, 0>;
 type Space = Signature<4, 2, 0>;
 type Vec3 = [f32; 3];
 
-// ---------------------------------------------------------------------------------------------
-// Circles, lines and points as null vectors
-// ---------------------------------------------------------------------------------------------
-
 /// A circle or sphere with a direction (the sign of its radius), a point (radius zero), or a
 /// line or plane `normal · x = offset` with a side.
 #[derive(Debug, Clone, PartialEq)]
@@ -151,7 +147,6 @@ impl Object {
         let n = coefficients.len() - 3;
         let origin = coefficients[n + 1] - coefficients[n];
         let size = coefficients[..n].iter().map(|c| c * c).sum::<f64>().sqrt();
-        // A vector with no part on `no` passes through infinity: it is a line or a plane.
         if origin.abs() < 1e-9 * size.max(coefficients[n + 2].abs()) {
             return Self::Flat {
                 normal: coefficients[..n].iter().map(|c| c / size).collect(),
@@ -216,7 +211,6 @@ impl Object {
             | (Self::Flat { normal, offset, .. }, Self::Round { centre, radius }) => {
                 ((dot(normal, centre) - offset).abs() - radius.abs()).abs()
             }
-            // Two lines touch, at infinity, when they are parallel.
             (Self::Flat { normal, .. }, Self::Flat { normal: m, .. }) => 1.0 - dot(normal, m).abs(),
         }
     }
@@ -238,10 +232,6 @@ fn coefficients<M: Metric>(v: &Multivector<f64, M>) -> Vec<f64> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// Apollonius' problem
-// ---------------------------------------------------------------------------------------------
-
 /// The null vectors orthogonal to all of `given`, which must leave a plane over: three vectors
 /// in the algebra of the plane, four in that of space.
 ///
@@ -253,9 +243,8 @@ fn touching<M: Metric + Default>(given: &[Multivector<f64, M>]) -> Vec<Multivect
     let square = (&plane * &plane).scalar();
     let size: f64 = plane.coefficients().iter().map(|c| c * c).sum();
     if square <= 1e-12 * size {
-        return Vec::new(); // no circle touches all of them travelling these ways
+        return Vec::new();
     }
-    // Any vector contracted with the plane lies in it; take the one furthest from null.
     let within = (0..M::default().dimensions()).map(|k| {
         let u = Multivector::basis(M::default(), BladeIndex::new(1 << k)) << &plane;
         ((&u * &u).scalar().abs(), u)
@@ -289,7 +278,6 @@ fn solve<M: Metric + Default>(given: &[Object]) -> Vec<Object> {
             .collect();
         for solution in touching(&vectors) {
             let parts = coefficients(&solution);
-            // The point at infinity, n∞ alone, touches every line; it is not a circle to draw.
             let n = parts.len() - 3;
             let largest = parts.iter().fold(0.0_f64, |m, c| m.max(c.abs()));
             let elsewhere = parts[..n].iter().chain(&parts[n + 2..]);
@@ -331,11 +319,10 @@ fn moved<M: Metric + Default>(rotor: &Multivector<f64, M>, object: &Object) -> O
 
 /// The claims of the doc comment that the image does not show, checked in double precision.
 fn check() {
-    // Null vectors, and touching as a zero inner product, both ways of touching.
     let (a, b, c) = (
         Object::circle(0.0, 0.0, 2.0),
-        Object::circle(3.0, 0.0, -1.0), // outside a: opposite directions
-        Object::circle(1.0, 0.0, 1.0),  // inside a: the same direction
+        Object::circle(3.0, 0.0, -1.0),
+        Object::circle(1.0, 0.0, 1.0),
     );
     let [va, vb, vc] = [&a, &b, &c].map(|o| vector::<Plane>(&o.coefficients()));
     for v in [&va, &vb, &vc] {
@@ -351,7 +338,6 @@ fn check() {
         "touching circles have inner products {outside} and {inside}"
     );
 
-    // The growing rotor adds to every signed radius and moves nothing.
     let rotor = grow::<Plane>(0.25);
     let grown = moved(&rotor, &Object::circle(1.5, -2.0, 0.75));
     assert!(
@@ -359,7 +345,6 @@ fn check() {
         "growing by 0.25 gave {grown:?}"
     );
 
-    // One dimension up: the spheres tangent to four spheres, from the same function.
     let spheres = [
         ([0.0, 0.0, 0.0], 1.0),
         ([3.0, 0.2, 0.1], 0.8),
@@ -377,10 +362,6 @@ fn check() {
         "four spheres apart from one another have 16 tangent spheres"
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// Many problems at once
-// ---------------------------------------------------------------------------------------------
 
 /// A circle as centre and signed radius.
 type Circle = [f32; 3];
@@ -408,7 +389,6 @@ fn circles(circles: &[Circle]) -> Batch<f32, Plane> {
             [*x, *y, infinity - 0.5, infinity + 0.5, *radius]
         })
         .collect();
-    // The blade set of a batch is that of any value storing the same blades.
     let template = Multivector::<f32, Plane>::from_blades(
         Plane::default(),
         (0..5).map(|k| (BladeIndex::new(1 << k), 1.0)),
@@ -443,10 +423,8 @@ fn touching_batch<B: Backend<f32>>(
     let [first, second, third] = [first, second, third].map(|c| backend.upload(&circles(c)));
     let pair = backend.product(Product::Outer, &first, &second);
     let outer = backend.product(Product::Outer, &pair, &third);
-    // Times the pseudoscalar: the plane orthogonal to the three, up to a scale that cancels.
     let pseudoscalar = Multivector::<f32, Plane>::basis(algebra, BladeIndex::new(0b11111));
     let plane = backend.product_by_value_rhs(Product::Geometric, &outer, &pseudoscalar);
-    // A fixed vector off every axis, contracted with each plane, is a vector in that plane.
     let probe = Multivector::<f32, Plane>::from_blades(
         algebra,
         [0.31, 0.53, 0.71, 1.13, 0.23]
@@ -502,9 +480,8 @@ fn touching_by_hand([a, b, c]: [Circle; 3]) -> Vec<Circle> {
     let ((a1, b1, c1, d1), (a2, b2, c2, d2)) = (row(b), row(c));
     let determinant = a1 * b2 - a2 * b1;
     if determinant.abs() < 1e-9 {
-        return Vec::new(); // centres in a line: this elimination does not apply
+        return Vec::new();
     }
-    // The centre is (x0 + x1 r, y0 + y1 r).
     let (x0, x1) = (
         (c1 * b2 - c2 * b1) / determinant,
         (d1 * b2 - d2 * b1) / determinant,
@@ -542,7 +519,6 @@ fn race<B: Backend<f32>>(backend: &B, name: &str, count: usize) {
     for i in 0..count {
         for (k, circles) in triples.iter_mut().enumerate() {
             let radius = 0.2 + random.next();
-            // Each problem takes one of the four ways to give its circles directions.
             let turned = k > 0 && i >> (k - 1) & 1 == 1;
             circles.push([
                 6.0 * random.next() - 3.0,
@@ -561,7 +537,6 @@ fn race<B: Backend<f32>>(backend: &B, name: &str, count: usize) {
         .collect();
     let hand_time = start.elapsed();
 
-    // Single precision loses digits on huge circles; count the problems where both agree.
     let (mut agree, mut solutions) = (0, 0);
     for (ours, theirs) in ours.iter().zip(&theirs) {
         solutions += theirs.len();
@@ -589,10 +564,6 @@ fn race<B: Backend<f32>>(backend: &B, name: &str, count: usize) {
         each(hand_time)
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 /// A grid of square panels showing the plane from -`EXTENT` to `EXTENT`.
 struct Image {
@@ -630,7 +601,6 @@ impl Image {
             [0.5, 0.42, 0.2],
         ];
         let pixel = 2.0 * Self::EXTENT / self.panel as f64;
-        // How far a point is from an object's outline, negative inside a circle.
         let distance = |object: &Object, x: f64, y: f64| match object {
             Object::Round { centre, radius } => (x - centre[0]).hypot(y - centre[1]) - radius.abs(),
             Object::Flat { normal, offset, .. } => (normal[0] * x + normal[1] * y - offset).abs(),
@@ -679,7 +649,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -692,10 +661,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     }
     fs::write(path, bytes)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     size: usize,
@@ -778,8 +743,6 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
         image.draw((column, 0), given, &solutions);
     }
 
-    // The bottom row: the three circles shrink until the smallest is a point, and the two
-    // solutions that touch all three the same way follow, moved by the same rotor.
     let vectors: Vec<_> = three_circles
         .iter()
         .map(|o| vector::<Plane>(&o.coefficients()))

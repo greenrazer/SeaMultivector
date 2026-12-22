@@ -83,9 +83,6 @@ pub(crate) trait PlanBytes {
 /// A per-thread plan cache: a hash map, plus the last plan used for each operation, so a loop
 /// that repeats one product compares the two structures with the last ones instead of hashing.
 pub(crate) struct PlanCache<K, P> {
-    // Plans are shared, not borrowed: sandwiches, tree tasks and queued GPU work keep the plans
-    // they were built from after the cache's `RefCell` borrow ends, and after a full cache
-    // clears.
     plans: HashMap<PlanKey<K>, Rc<P>, BuildHasherDefault<FxHasher>>,
     recent: [Option<(PlanKey<K>, Rc<P>)>; 6],
     bytes: usize,

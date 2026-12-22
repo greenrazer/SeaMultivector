@@ -40,8 +40,6 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn exp(&self) -> Self {
         let square = self.geometric_product(self);
-        // A square that stores no blades is zero: every pair met on a null vector, as for an
-        // ideal line in projective geometric algebra.
         if square.is_zero() || square.is_scalar() {
             let alpha = square.scalar();
             return if alpha < T::zero() {
@@ -132,7 +130,6 @@ mod tests {
         let got = x.exp();
         assert_eq!(expected.blades().count_ones(), 512);
         assert_eq!(got.blades(), expected.blades());
-        // Five squarings after the series lose a few bits each.
         for ((index, g), e) in got.iter().zip(expected.coefficients()) {
             assert!((g - e).abs() < 1e-12, "blade {index}: {g} != {e}");
         }

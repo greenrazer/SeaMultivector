@@ -93,7 +93,6 @@ mod basis_blade {
             ("ea", ParseError::InvalidBasisVector),
             ("e0", ParseError::InvalidBasisVectorZero),
             ("e21", ParseError::InvalidBasisVectorOrdering),
-            // Vectors up to 18 are blades of some algebra, just not of this 6D one.
             ("e7", ParseError::InvalidBasisBladeForAlgebra),
             ("e8", ParseError::InvalidBasisBladeForAlgebra),
             ("e1_18", ParseError::InvalidBasisBladeForAlgebra),

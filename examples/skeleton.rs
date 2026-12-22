@@ -68,10 +68,6 @@ const WIND: f32 = 0.5;
 /// How long each backend runs before it is timed, so that clocks and caches settle.
 const WARM_UP: Duration = Duration::from_millis(250);
 
-// ---------------------------------------------------------------------------------------------
-// The crowd
-// ---------------------------------------------------------------------------------------------
-
 /// A number in [0, 1) that depends only on `seed`.
 fn noise(seed: u64) -> f32 {
     let mut x = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -117,7 +113,6 @@ impl Crowd {
         let bones = (0..arms)
             .map(|arm| (1.0 + 0.6 * noise(seed(arm, 3))) / joints as f32)
             .collect();
-        // The same curl whatever the number of joints.
         let per_joint = 12.0 / joints as f32;
         let mut upright = Vec::with_capacity(arms * joints);
         let mut curled = Vec::with_capacity(arms * joints);
@@ -127,7 +122,6 @@ impl Crowd {
                 let wobble = |stream: usize| signed_noise(seed(arm, 8 + 4 * joint + stream));
                 let along = joint as f32 / joints as f32;
                 upright.push(0.05 * per_joint * Vec3::new(wobble(0), wobble(1), wobble(2)));
-                // Bend about the arm's own y axis, more toward the tip, and twist about the bone.
                 let bend = strength * (0.09 + 0.33 * along) * per_joint;
                 curled.push(Vec3::new(
                     0.03 * per_joint * wobble(3),
@@ -155,7 +149,6 @@ impl Crowd {
             let across = y * cos - x * sin;
             let wave = 0.3 * along + 1.2 * (0.11 * across).sin() - phase;
             for joint in 0..self.joints {
-                // The wave reaches the tip a little after the root.
                 let s = 0.5 + 0.5 * (wave - 1.2 * joint as f32 / self.joints as f32).sin();
                 t.push(s * s * (3.0 - 2.0 * s));
             }
@@ -168,10 +161,6 @@ impl Crowd {
         self.bones[index / self.joints]
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// One joint, as a motor and as a matrix
-// ---------------------------------------------------------------------------------------------
 
 /// "Turn by `rotation`, then step `bone` along the turned z axis", as a motor. `*` composes right
 /// to left, like matrices.
@@ -188,7 +177,6 @@ fn joint_matrix(rotation: Quat, bone: f32) -> Mat4 {
 /// Where a motor takes the origin.
 fn tip(motor: &Rigid) -> Vec3 {
     let point = motor.apply(&Multivector::<f32, Pga3>::new_point(0.0, 0.0, 0.0));
-    // A point stores w, -z, y and -x on e123, e124, e134 and e234.
     Vec3::new(
         -point.get(BladeIndex::E234),
         point.get(BladeIndex::E134),
@@ -236,10 +224,6 @@ impl Keys {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Interpolation
-// ---------------------------------------------------------------------------------------------
-
 /// The exponential of a line (a PGA3D bivector) in closed form.
 ///
 /// A line `B` squares to `-a² + p I`, with `I` the pseudoscalar e1234 and `I² = 0`. Splitting it
@@ -252,7 +236,6 @@ fn exp_line(line: &Rigid) -> Rigid {
     let square = line * line;
     let angle_squared = -square.scalar();
     if angle_squared < 1e-12 {
-        // A translation, or nearly one: the series is short and exact.
         return line.exp();
     }
     let angle = angle_squared.sqrt();
@@ -299,10 +282,6 @@ fn turned_joints(crowd: &Crowd, t: &[f32]) -> Vec<Mat4> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------------------------
-// Forward kinematics
-// ---------------------------------------------------------------------------------------------
 
 /// The frames of every arm with matrices: `world[i * joints + j]` is the frame at the end of
 /// bone j of arm i.
@@ -412,7 +391,6 @@ impl<B: Backend<f32>> Chain<B> {
         let arms = backend.download(&self.world[0]).len();
         let origin = Multivector::<f32, Pga3>::new_point(0.0, 0.0, 0.0);
         let origins = backend.upload(&Batch::from_values(Pga3::default(), &vec![origin; arms]));
-        // Queue every sandwich first, so a GPU runs them in one submission.
         let moved: Vec<_> = self
             .world
             .iter()
@@ -439,10 +417,6 @@ fn euclidean(points: &Batch<f32, Pga3>) -> Vec<Vec3> {
         .map(|i| Vec3::new(-x[i], y[i], -z[i]) / w[i])
         .collect()
 }
-
-// ---------------------------------------------------------------------------------------------
-// Timing
-// ---------------------------------------------------------------------------------------------
 
 /// The shortest of `runs` runs of `work`.
 fn best_of(runs: usize, mut work: impl FnMut()) -> Duration {
@@ -489,10 +463,6 @@ fn against(ours: Duration, theirs: Duration) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// The measurements and the checks
-// ---------------------------------------------------------------------------------------------
-
 /// Interpolates every joint both ways, times and compares them, and returns the motors.
 fn interpolation(crowd: &Crowd, keys: &Keys, t: &[f32]) -> Vec<Rigid> {
     let count = t.len();
@@ -515,7 +485,6 @@ fn interpolation(crowd: &Crowd, keys: &Keys, t: &[f32]) -> Vec<Rigid> {
         matrices = pairs.map(|((a, b), t)| slerp_lerp(a, b, *t)).collect();
     });
 
-    // The closed-form exponential written in this file agrees with the library's series.
     let mut closed_form_error = 0.0_f32;
     for (closed, series) in motors.iter().zip(&by_series) {
         let difference = closed - series;
@@ -555,7 +524,6 @@ fn interpolation(crowd: &Crowd, keys: &Keys, t: &[f32]) -> Vec<Rigid> {
     );
     println!("    there is no batched log or exp.");
 
-    // The two routes share their ends.
     for (index, (a, b)) in upright.iter().zip(curled).enumerate().take(1000) {
         for (t, (motor, matrix)) in [(a, &upright_matrix[index]), (b, &curled_matrix[index])]
             .into_iter()
@@ -580,8 +548,6 @@ fn interpolation(crowd: &Crowd, keys: &Keys, t: &[f32]) -> Vec<Rigid> {
         }
     }
 
-    // Between the ends they differ. A joint's translation here has been turned with the joint,
-    // so lerping it moves the bone's tip along a chord, and the bone gets shorter on the way.
     let mut shortest = 1.0_f32;
     let mut screw_error = 0.0_f32;
     let mut farthest = 0.0_f32;
@@ -666,7 +632,6 @@ fn composition<B: Backend<f32>>(
         );
     };
 
-    // Matrices in both orders, so that the baseline is the faster one on this machine.
     let orders = ["arm by arm", "level by level"];
     let matrices = turned_joints(crowd, t);
     let times = time_matrices(&keys.base_matrices, &matrices, joints);
@@ -741,10 +706,6 @@ fn composition<B: Backend<f32>>(
         println!("    which compares hardware, not algorithms.");
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 /// A point of an arm on the screen.
 #[derive(Clone, Copy)]
@@ -913,7 +874,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for color in &image[line * width..(line + 1) * width] {
             let byte = |c: f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -926,10 +886,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     }
     fs::write(path, bytes)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The program
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     arms: usize,

@@ -30,7 +30,6 @@ fn products_18d(c: &mut Criterion) {
         bench.iter(|| hint::black_box(&bivector) * hint::black_box(&a))
     });
 
-    // A rotor of the shape 1 + bivector: 136,494 terms over every output, 7,974 for grade 1.
     let rotor = &(&bivector * 0.01) + 1.0;
     c.bench_function("18d rotor on vector (154 x 18)", |bench| {
         bench.iter(|| hint::black_box(&rotor).sandwich(hint::black_box(&a)))

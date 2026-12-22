@@ -55,10 +55,6 @@ type Value<T> = Multivector<T, Qcga>;
 type Row<T> = [T; DIM];
 type Vec3 = [f32; 3];
 
-// ---------------------------------------------------------------------------------------------
-// The embedding
-// ---------------------------------------------------------------------------------------------
-
 fn half<T: Coefficient>() -> T {
     T::one() / (T::one() + T::one())
 }
@@ -107,10 +103,6 @@ fn value<T: Coefficient>(row: Row<T>) -> Value<T> {
     Value::from_blades(Qcga::default(), stored.map(|(k, c)| (basis_vector(k), c)))
         .expect("e1 to e15 are in the algebra")
 }
-
-// ---------------------------------------------------------------------------------------------
-// Quadrics as vectors
-// ---------------------------------------------------------------------------------------------
 
 /// The ten coefficients of a quadric's equation, on x², y², z², xy, xz, yz, x, y, z and 1.
 type Equation = [f64; 10];
@@ -189,7 +181,6 @@ fn quadric_through(points: &[[f64; 3]; 9]) -> Fit {
         widest = widest.max(blade.iter().count());
     }
     let mut quadric = blade.dual();
-    // A quadric is the same surface at any scale; make its largest coefficient 1.
     let largest = quadric
         .coefficients()
         .iter()
@@ -225,10 +216,6 @@ fn describe(e: Equation) -> String {
     }
     format!("{text} = 0")
 }
-
-// ---------------------------------------------------------------------------------------------
-// The scene
-// ---------------------------------------------------------------------------------------------
 
 /// Something a ray can hit: a quadric, optionally cut off outside a sphere.
 struct Object {
@@ -269,7 +256,6 @@ fn fit(name: &str, surface: impl Fn(f64, f64) -> [f64; 3]) -> (Value<f64>, [[f64
     let start = Instant::now();
     let Fit { quadric, widest } = quadric_through(&points);
     let elapsed = start.elapsed();
-    // Nine points are all the fit saw; the surface's other points must satisfy it too.
     for k in 9..40 {
         let (u, v) = sample(k);
         let residual = (value(point(surface(u, v))) | &quadric).scalar();
@@ -340,15 +326,10 @@ fn scene() -> Vec<Object> {
     objects
 }
 
-// ---------------------------------------------------------------------------------------------
-// Rays as batches
-// ---------------------------------------------------------------------------------------------
-
 /// A batch of vectors that stores only the basis vectors some row uses.
 fn batch(rows: impl Iterator<Item = Row<f32>>) -> Batch<f32, Qcga> {
     let rows: Vec<Row<f32>> = rows.collect();
     let used: [bool; DIM] = array::from_fn(|k| rows.iter().any(|row| row[k] != 0.0));
-    // The blade set of a batch is that of any value storing the same blades.
     let template = value(used.map(|stored| if stored { 1.0_f32 } else { 0.0 }));
     let mut planes = Vec::with_capacity(template.coefficients().len() * rows.len());
     for k in (0..DIM).filter(|k| used[*k]) {
@@ -407,7 +388,6 @@ impl<B: Backend<f32>> Rays<B> {
     /// The nearest hit of every ray before parameter `farthest`: its parameter and its object,
     /// [`MISS`] for none.
     fn trace(&self, backend: &B, objects: &[Object], farthest: f32) -> (Vec<f32>, Vec<usize>) {
-        // Queue every product first, so a GPU runs them in one submission.
         let queued: Vec<_> = objects
             .iter()
             .map(|o| {
@@ -425,7 +405,6 @@ impl<B: Backend<f32>> Rays<B> {
             let clip = clip.as_ref().map(download);
             for i in 0..self.len {
                 let at = |c: &[Vec<f32>; 3]| [c[0][i], c[1][i], c[2][i]];
-                // A clipping sphere keeps the part of the ray between its two roots.
                 let (from, to) = match clip.as_ref().map(|c| roots(at(c))) {
                     None => (NEAREST, nearest[i]),
                     Some(Some([enter, exit])) => (enter.max(NEAREST), exit.min(nearest[i])),
@@ -490,10 +469,6 @@ fn normals<B: Backend<f32>>(
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// Shading
-// ---------------------------------------------------------------------------------------------
-
 fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
@@ -549,7 +524,6 @@ fn shade<B: Backend<f32>>(
     let (distance, hit) = primary.trace(backend, objects, f32::INFINITY);
     let mut colors: Vec<Vec3> = directions.iter().map(|d| sky(*d)).collect();
 
-    // Only the rays that hit something go on.
     let lit: Vec<usize> = (0..hit.len()).filter(|i| hit[*i] != MISS).collect();
     if lit.is_empty() {
         return colors;
@@ -561,13 +535,11 @@ fn shade<B: Backend<f32>>(
         .collect();
     let mut normal = normals(backend, objects, &hit, &points);
     for (n, i) in normal.iter_mut().zip(&lit) {
-        // A quadric vector has no preferred side; face the viewer.
         if dot(*n, directions[*i]) > 0.0 {
             *n = scale(*n, -1.0);
         }
     }
 
-    // Shadow rays run from just off the surface to the light, which is at parameter 1.
     let origins: Vec<Vec3> = points
         .iter()
         .zip(&normal)
@@ -590,16 +562,11 @@ fn shade<B: Backend<f32>>(
         let halfway = unit(sub(light, view));
         let specular = dot(n, halfway).max(0.0).powi(60) * lit_here;
         let surface = add(scale(base, 0.3 + 0.7 * diffuse), [0.35 * specular; 3]);
-        // Fade into the sky with distance, so the ground has no visible edge.
         let fog = 1.0 - (-(distance[*i] / 45.0).powi(2)).exp();
         colors[*i] = mix(surface, sky(directions[*i]), fog);
     }
     colors
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     width: usize,
@@ -704,7 +671,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;

@@ -33,8 +33,6 @@ fn motors() -> Vec<Motor<f64, Pga3>> {
 fn exp_of_log_gives_back_the_motor() {
     for motor in motors() {
         let back = motor.log().exp();
-        // M and -M are the same motion, and log picks the representative with a non-negative
-        // scalar part.
         let target = motor.quaternion_angle_positivized();
         common::assert_close(&back.quaternion_angle_positivized(), &target, TOL_F64);
     }
@@ -55,7 +53,6 @@ fn log_is_a_bivector() {
 
 #[test]
 fn half_turn_log_moves_halfway() {
-    // A half turn about the z axis through (1, 0, 0): the halfway motor is a quarter turn.
     let shift = Motor::<f64, Pga3>::new_translation_motor(1.0, 0.0, 0.0);
     let half_turn = &shift * &Motor::new_rotation_motor(0.0, 0.0, PI) * shift.reversed();
     let quarter = (half_turn.log() * 0.5).exp();

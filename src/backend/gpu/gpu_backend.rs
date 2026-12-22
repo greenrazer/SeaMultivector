@@ -160,8 +160,6 @@ pub struct GpuBackend {
     info: wgpu::AdapterInfo,
     options: GpuOptions,
     timestamp_period: f32,
-    // Kernels and plan buffers are shared with the work queued on them, which outlives the
-    // borrow of these caches.
     kernels: RefCell<HashMap<KernelKey, Rc<Kernel>>>,
     plan_buffers: RefCell<HashMap<(ShaderKey, Route), Rc<StagedPlan>>>,
     /// Each signature's leaf plans, as the tree kernel numbers them.
@@ -239,8 +237,6 @@ impl GpuBackend {
                         usage: wgpu::BufferUsages::STORAGE,
                         mapped_at_creation: false,
                     });
-                    // A row of 32 lanes maps onto one subgroup only when every subgroup is 32
-                    // wide; adapters whose size varies, or differs, read tasks one at a time.
                     let subgroups = features.contains(wgpu::Features::SUBGROUP)
                         && info.subgroup_min_size == TILE
                         && info.subgroup_max_size == TILE;
@@ -476,9 +472,6 @@ impl GpuBackend {
         if let Some(kernel) = self.kernels.borrow().get(&key) {
             return Rc::clone(kernel);
         }
-        // Whether each binding is read-only: the specialized shaders bind the operands and the
-        // output, the staged kernels the plan and the partial sums too, and the reduction pass
-        // the partial sums, the output and its plan.
         let bindings: &[bool] = match key {
             KernelKey::Specialized(_) | KernelKey::Matrix(..) => &[true, true, false],
             KernelKey::Staged(..) | KernelKey::Tree { .. } => &[true, true, false, true, false],
@@ -531,8 +524,6 @@ impl GpuBackend {
                 layout: Some(&pipeline_layout),
                 module: &module,
                 entry_point: Some("main"),
-                // Every staged kernel writes its workgroup memory before reading it, so zeroing
-                // it first is wasted work. WebGPU requires the zeroing; native wgpu allows it off.
                 compilation_options: wgpu::PipelineCompilationOptions {
                     zero_initialize_workgroup_memory: self.info.backend
                         == wgpu::Backend::BrowserWebGpu,
@@ -742,7 +733,6 @@ impl GpuBackend {
         let mut encoder = self.take_encoder();
         let out = gpu_batch::ranges(x.len, chunk)
             .map(|range| {
-                // `chunk` divides x's elements per buffer, so the range lies in one buffer.
                 let source = range.start / x.chunk;
                 let source_len = (x.len - source * x.chunk).min(x.chunk);
                 let offset = range.start - source * x.chunk;
@@ -936,7 +926,7 @@ impl GpuBackend {
         lhs.assert_matches(rhs);
         let (metric, len) = (lhs.metric, lhs.len);
         if let (Data::Host(a), Data::Host(b)) = (&lhs.data, &rhs.data) {
-            return GpuBatch::on_host(a.product_with(op, kept, b, /* parallel= */ true));
+            return GpuBatch::on_host(a.product_with(op, kept, b, true));
         }
         let key = Self::key(op.op(), kept, &metric, &lhs.blades, &rhs.blades);
         plan::with_product_plan(op.op(), kept, &metric, &lhs.blades, &rhs.blades, |plan| {
@@ -1101,7 +1091,7 @@ impl GpuBackend {
         versors.assert_matches(operands);
         let (metric, len) = (versors.metric, versors.len);
         if let (Data::Host(m), Data::Host(x)) = (&versors.data, &operands.data) {
-            return GpuBatch::on_host(m.sandwich_with(kept, x, /* parallel= */ true));
+            return GpuBatch::on_host(m.sandwich_with(kept, x, true));
         }
         let (versor, operand) = (&versors.blades, &operands.blades);
         let key = Self::key(Op::Sandwich, kept, &metric, versor, operand);
@@ -1117,8 +1107,6 @@ impl GpuBackend {
                     });
                     Work::Specialized(kernel)
                 }
-                // Above the cap, merged terms grow as the versor's blades squared, while the tree
-                // kernel runs the two products at its own speed.
                 _ => self
                     .sandwich_tree_work::<M>(kept, &metric, (versor, operand), &blades, &key)
                     .unwrap_or_else(|| match plan {
@@ -1137,8 +1125,6 @@ impl GpuBackend {
                             });
                             Work::Staged(kernel, laid)
                         }
-                        // Too many terms to merge: `M X` into a buffer of its own, then that
-                        // times M, with M's reverse folded into the second plan's signs.
                         Sandwich::Split { first, second } => Work::Two {
                             first: self.staged_product(&key, Route::Staged, first),
                             second: self.staged_product(&key, Route::SplitSecond, second),
@@ -1163,7 +1149,7 @@ impl GpuBackend {
         let (metric, len) = (x.metric, x.len);
         let blades = matrix.output().clone();
         if let Data::Host(batch) = &x.data {
-            return GpuBatch::on_host(batch.times_matrix(matrix, /* parallel= */ true));
+            return GpuBatch::on_host(batch.times_matrix(matrix, true));
         }
         if blades.is_empty() || x.blades.is_empty() {
             return GpuBatch::on_host(Batch::zeros(metric, blades, len));
@@ -1184,7 +1170,6 @@ impl GpuBackend {
             });
             Work::Staged(kernel, plan)
         };
-        // The matrix kernels read only the operand, as their second input.
         self.run_chunked(&work, (x, x), blades, None)
     }
 }
@@ -1269,7 +1254,7 @@ impl Backend<f32> for GpuBackend {
         let key = Self::key(op.op(), grades, metric, value.blades(), blades);
         plan::with_product_plan(op.op(), grades, metric, value.blades(), blades, |plan| {
             let matrix = ValueMatrix::of_lhs(plan, value.coefficients());
-            self.queue_matrix(&matrix, rhs, (key, /* rhs= */ false))
+            self.queue_matrix(&matrix, rhs, (key, false))
         })
     }
 
@@ -1289,7 +1274,7 @@ impl Backend<f32> for GpuBackend {
         let key = Self::key(op.op(), grades, metric, blades, value.blades());
         plan::with_product_plan(op.op(), grades, metric, blades, value.blades(), |plan| {
             let matrix = ValueMatrix::of_rhs(plan, value.coefficients());
-            self.queue_matrix(&matrix, lhs, (key, /* rhs= */ true))
+            self.queue_matrix(&matrix, lhs, (key, true))
         })
     }
 
@@ -1309,7 +1294,7 @@ impl Backend<f32> for GpuBackend {
         let key = Self::key(Op::Sandwich, grades, metric, versor.blades(), blades);
         plan::with_sandwich_plan(grades, metric, versor.blades(), blades, |plan| {
             let matrix = ValueMatrix::of_sandwich(plan, versor.coefficients(), slots);
-            self.queue_matrix(&matrix, operands, (key, /* rhs= */ false))
+            self.queue_matrix(&matrix, operands, (key, false))
         })
     }
 

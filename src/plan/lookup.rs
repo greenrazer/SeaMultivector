@@ -29,8 +29,6 @@ pub(crate) fn with_product_plan<M: Metric, R>(
     let signature = metric::signature(metric);
     M::Bits::with_caches(|caches| {
         let mut cache = caches.product.borrow_mut();
-        // The result is not wrapped in a `Result`: a product of small values is a few dozen
-        // nanoseconds, and moving the value through one costs a measurable share of that.
         let plan = cache.get(op, kept, signature, lhs, rhs, || {
             M::Bits::plan_product(op, kept, signature, lhs, rhs)
         });

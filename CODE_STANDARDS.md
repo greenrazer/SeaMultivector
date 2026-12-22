@@ -3,7 +3,8 @@
 Rules for writing, reviewing and maintaining Rust code in this project. They are written so that
 a new contributor or an AI coding agent can follow them without further context. Rules are
 imperative. *Must* rules are enforced by tooling or review; *prefer* rules are the default unless a
-comment gives a reason to deviate.
+recorded reason (a lint's `reason = "..."` or a decision record in `ARCHITECTURE.md`) justifies
+deviating.
 
 The project follows the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html)
 wherever it applies; its section names are quoted below so a rule can be traced back to it. Its
@@ -16,9 +17,9 @@ seagrass-math is library code, so the guide's API design rules are binding for `
 `benches/` and `examples/` are application code: the same rules apply, but simplicity wins over
 reusability there.
 
-Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Naming · 6 API design ·
-7 Errors and panics · 8 Documentation · 9 Testing · 10 Dependencies · 11 Performance ·
-12 Checklist
+Contents: 1 Scope · 2 Formatting, tooling and comments · 3 Layout · 4 Imports · 5 Naming ·
+6 API design · 7 Errors and panics · 8 Documentation · 9 Testing · 10 Dependencies ·
+11 Performance · 12 Checklist
 
 ---
 
@@ -31,7 +32,7 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   as a separate change or leave it untouched.
 - Prefer the simplest construct that is correct; optimise only with a measurement (§11).
 
-## 2. Formatting and tooling
+## 2. Formatting, tooling and comments
 
 ### Formatting
 
@@ -45,8 +46,8 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
 - Imports come in three groups separated by one blank line: `std`/`core`/`alloc`, external
   crates, then `crate::`/`super::`/`self::`. rustfmt sorts and merges within them.
 - Let rustfmt lay out signatures, bound lists and calls. `#[rustfmt::skip]` only for manual
-  alignment (a matrix literal) or generated code, never for personal taste, and with a comment
-  saying which: `#[rustfmt::skip] // Matrix layout.` ("Opting out of automatic formatting").
+  alignment (a matrix literal) or generated code, never for personal taste ("Opting out of
+  automatic formatting").
 - Generated files say so in their `//!` header and name the script that writes them; edit the
   script, not the file.
 - Keep formatting-only changes separate from behavioural changes, so each can be reviewed on its
@@ -71,6 +72,21 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
       reason = "a motor stores only even blades, all of which the batch stores"
   )]
   ```
+  Where `expect` would go unfulfilled in some builds (a test helper only some test binaries use),
+  use `#[allow(lint, reason = "...")]`.
+
+### Comments
+
+- Rust code has no `//` or `/* */` comments, and the TOML files no `#` comments. Doc comments
+  (`///`, `//!`) are not comments in this sense: they are documentation (§8).
+- Say it in the code instead: a name, a type, an enum in place of a `bool` argument, a named
+  constant, an assertion message (§7), or a `reason = "..."` on a lint attribute. A decision that
+  no code can express, and that a well-meant change would break, goes in the decision records
+  of `ARCHITECTURE.md`. Hacks are fixed or filed as issues, not explained.
+- `tests/comments.rs` enforces this as a ratchet: a file may hold no more comments than
+  `tests/fixtures/comment_baseline.txt` grandfathers, and the baseline must be lowered as soon
+  as a comment is deleted. Never raise it. The `/delete-comment` skill in `.claude/skills/`
+  works through the grandfathered ones.
 
 ### Toolchain
 
@@ -184,9 +200,9 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   storage, and `&[T]` rather than `&Vec<T>`. Prefer returning an iterator to a `Vec` when callers
   may not need one; take `impl IntoIterator` when the function only iterates.
 - `impl Into<T>` parameters only where call-site ergonomics clearly matter.
-- "Prefer enum over bool in APIs" when a `bool`'s purpose is not obvious at the call. Inside the
-  crate, a `bool` argument may stay if the call names it: `product_with(op, kept, b,
-  /* parallel= */ true)`.
+- "Prefer enum over bool in APIs" when a `bool`'s purpose is not obvious at the call. This holds
+  inside the crate too: a call such as `product_with(op, kept, b, true)` takes a two-variant
+  enum, not a `bool` and a comment naming it.
 - "Prefer named fields over tuples": return a struct (`MultivectorParts`,
   `TransformationMatrices`), not a tuple, unless the tuple is destructured on the spot in a very
   local context.
@@ -213,8 +229,9 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   `Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default`. Every public type derives
   or implements `Debug`. Derive `Copy` for small plain data, `Eq` when the type contains no
   floats, `Default` when the type has `new()` or another natural default.
-- Write an impl by hand only when a derive would be wrong, and say why in a comment (a derive
-  would bound a phantom parameter; `Clone` copies coefficients with one `memcpy`).
+- Write an impl by hand only when a derive would be wrong (a derive would bound a phantom
+  parameter; `Clone` copies coefficients with one `memcpy`), and record why in `ARCHITECTURE.md`'s
+  decision records.
 - "Implement known standard library traits instead of custom methods": `FromStr`, not
   `fn from_str`. Having both for discoverability is fine.
 - Implement `From<X> for Y`, never `Into<Y> for X`. Provide `From<&X>` beside `From<X>` when the
@@ -259,8 +276,8 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   fields of newtypes are private.
 - Do not implement `Deref` / `DerefMut` on a newtype to emulate inheritance (C-DEREF).
 - "Avoid Rc and Arc": prefer unique ownership and borrows. Where shared ownership is genuinely
-  simpler (a cache that hands out plans its users may outlive), say so in a comment at the
-  field.
+  simpler (a cache that hands out plans its users may outlive), say so in the field's `///` doc
+  or a decision record.
 - "Prefer borrows over deep copies": no `.clone()` to satisfy the borrow checker where a borrow
   works.
 
@@ -287,8 +304,8 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
 - `todo!()` and `unimplemented!()` never reach a release or `main`.
 - No `panic::catch_unwind`, and no code that runs before `main`.
 - `unsafe_code` is forbidden. If that ever changes: the safe form must be impossible or measured
-  materially slower (§11), every `unsafe` block is as small as possible and has a `// SAFETY:`
-  comment, and Miri runs on the crate.
+  materially slower (§11), every `unsafe` block is as small as possible and sits in a function
+  whose doc states why it is sound, and Miri runs on the crate.
 
 ## 8. Documentation
 
@@ -298,13 +315,13 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
 - "Comments should say something that the code does not already say." Do not write
   `/// Returns x` for `fn x()`, and do not explain the language.
 - "Use capitalization and punctuation." Use Markdown. `///` before items, `//!` at the top of a
-  file for its module, `//` for implementation comments and TODOs. Mixing a `///` doc and a `//`
-  note on the same item is encouraged.
+  file for its module. There are no `//` implementation comments (§2): a TODO is an issue, and a
+  note about how an item works belongs in its `///` doc.
 - Doc examples import exactly what they use from the crate root.
 - Document what is not obvious from the signature: invariants, units, orientation and ordering
   conventions, numeric tolerances, complexity.
-- Comments explain *why*. Do not leave commented-out code or timing logs in source; benchmark
-  numbers belong in `BENCHMARKS.md`.
+- Docs explain *why*. Do not leave timing logs in source; benchmark numbers belong in
+  `BENCHMARKS.md`.
 - The crate root has `//!` docs with the purpose, a minimal complete example, a map of the main
   types and the operator table (the readme, included as crate docs, so its examples compile).
 - Maintain `CHANGELOG.md` (Keep a Changelog format). Record every user-visible change under its
@@ -324,7 +341,8 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   tested. Keep fixture strings short and readable.
 - Never compare computed floating-point results with `assert_eq!`. Use the shared
   approximate-equality helper with an explicit, tight tolerance (guideline: `1e-6` for `f32`,
-  `1e-12` for `f64`); a looser one says why in a comment.
+  `1e-12` for `f64`); a looser one says why in the assertion message, the doc of the test or of
+  a named constant, or a decision record.
 - Test panics with `#[should_panic(expected = "...")]`. Test errors by asserting the exact
   variant: `assert_eq!(parse("x").unwrap_err(), ParseError::InvalidDigit)`.
 - Tests are warning-free: no unused imports, no `println!` or `dbg!`, no timing code, no
@@ -360,8 +378,8 @@ Contents: 1 Scope · 2 Formatting and tooling · 3 Layout · 4 Imports · 5 Nami
   usual good reason. Bind a combinator chain to a named variable rather than building it in a
   `for` header. A style change in a hot loop is measured before and after.
 - Keep small plain-data types `Copy` and operate on them by value.
-- Bit-level tricks are welcome when the invariants are documented next to the code with a worked
-  example.
+- Bit-level tricks are welcome when the invariants are documented, with a worked example, in the
+  item's doc or in `ARCHITECTURE.md`.
 - Add `#[inline]` only to small, non-generic public functions where a benchmark showed
   cross-crate inlining matters. Generic functions are already inlined across crates.
 - Document numerical algorithms with their accuracy bounds and the input range over which they
@@ -385,11 +403,13 @@ While writing:
 - Operator: four ownership combinations delegating to one primitive, matching `*Assign`, a
   mathematical meaning.
 - Every `assert!` has a message; every public panic has a `# Panics` section.
+- No `//` or `/* */` comments (§2); a decision the code cannot show goes in `ARCHITECTURE.md`.
 
 Before handing code over for review:
 - `cargo +nightly fmt`
 - `cargo clippy --all-targets --all-features -- -D warnings`
-- `cargo test --all-targets --all-features`, and `cargo test --doc --all-features`
+- `cargo test --all-targets --all-features` (which includes the comment ratchet,
+  `tests/comments.rs`), and `cargo test --doc --all-features`
 - `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features`
 
 Reviewers additionally check: naming and spelling of new public items, growth of the public API

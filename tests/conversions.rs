@@ -37,7 +37,6 @@ fn dual_quaternion_round_trips_through_nalgebra_isometries() {
     let motor = Motor::<f64, Pga3>::from(isometry.to_homogeneous());
     let dq = UnitDualQuaternion::new_unchecked(motor.to_dual_quaternion());
     let expected = UnitDualQuaternion::from_isometry(&isometry);
-    // q and -q are the same motion.
     let distance = (dq.as_ref() - expected.as_ref())
         .real
         .norm()

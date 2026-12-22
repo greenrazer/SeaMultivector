@@ -100,10 +100,6 @@ type Components = [Vec<f32>; 4];
 /// A linear map of spacetime, on the same four components.
 type Matrix = [[f64; 4]; 4];
 
-// ---------------------------------------------------------------------------------------------
-// Boosts as rotors
-// ---------------------------------------------------------------------------------------------
-
 /// The basis vector e(k+1).
 fn axis<T: seagrass_math::Coefficient>(k: usize) -> Value<T> {
     Value::basis(Sta::default(), AXES[k])
@@ -128,7 +124,6 @@ fn single(value: &Value<f64>) -> Value<f32> {
 
 /// A batch of vectors from its four components.
 fn batch(components: &Components) -> Batch<f32, Sta> {
-    // The blade set of a batch is that of any value storing the same blades.
     let template = Value::<f32>::from_blades(Sta::default(), AXES.map(|axis| (axis, 1.0)))
         .expect("e1 to e4 are in the algebra");
     Batch::from_planes(
@@ -157,10 +152,6 @@ fn sandwich<B: Backend<f32>>(
 ) -> Components {
     components(&backend.download(&backend.sandwich_by_value_kept(rotor, vectors, Grades::only(1))))
 }
-
-// ---------------------------------------------------------------------------------------------
-// The same boosts as matrices, for the checks and the timing
-// ---------------------------------------------------------------------------------------------
 
 /// The textbook Lorentz matrix of a boost: it takes components measured by someone moving with
 /// velocity `v` to components measured by someone at rest.
@@ -196,10 +187,6 @@ fn apply_matrix(matrix: &[[f32; 4]; 4], vectors: &Components) -> Components {
             .collect()
     })
 }
-
-// ---------------------------------------------------------------------------------------------
-// Light
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     width: usize,
@@ -299,16 +286,13 @@ impl Errors {
             self.null = self
                 .null
                 .max((t * t - x * x - y * y - z * z).abs() / (t * t));
-            // The line of sight is against the light's flight, so its cosines are -z / t.
             let cos_camera = -f64::from(camera[3][i]) / f64::from(camera[0][i]);
             let expected = (cos_camera - speed) / (1.0 - speed * cos_camera);
             self.aberration = self.aberration.max((-z / t - expected).abs());
-            // Frequency is the time component, here received over emitted.
             let doppler = f64::from(camera[0][i]) / t;
             let expected = 1.0 / (gamma * (1.0 - speed * cos_camera));
             self.doppler = self.doppler.max((doppler / expected - 1.0).abs());
         }
-        // `f32` keeps 7 digits, and a boost subtracts numbers of size γ to leave 1 / γ.
         let tolerance = 1e-5 + 2e-6 * gamma * gamma;
         assert!(
             self.null < tolerance,
@@ -327,10 +311,6 @@ impl Errors {
         );
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The scene
-// ---------------------------------------------------------------------------------------------
 
 fn scale(a: Vec3, s: f32) -> Vec3 {
     [a[0] * s, a[1] * s, a[2] * s]
@@ -379,14 +359,9 @@ fn shifted(color: Vec3, doppler: f32) -> Vec3 {
     };
     let gain = doppler.powf(if doppler < 1.0 { 0.5 } else { 0.15 });
     let lit: Vec3 = array::from_fn(|k| color[k] * tint[k] * gain);
-    // Scale an overexposed colour down as a whole, so that it keeps its hue.
     let brightest = lit.iter().fold(1.0_f32, |m, c| m.max(*c));
     scale(lit, 1.0 / brightest)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 /// The view at one speed.
 struct Panel {
@@ -400,10 +375,7 @@ struct Panel {
 }
 
 fn panel<B: Backend<f32>>(backend: &B, speed: f64, options: &Options) -> Panel {
-    // The camera moves forward, along e4, so its frame and the scene's differ by a boost in the
-    // plane of time and e4.
     let rotor = boost(BladeIndex::E14, speed.atanh());
-    // The rotor carries the camera's own time axis to its path through the scene.
     let gamma = 1.0 / (1.0 - speed * speed).sqrt();
     let path = rotor.sandwich(&axis(0)) - axis(0) * gamma - axis(3) * (gamma * speed);
     assert!(
@@ -437,7 +409,6 @@ fn panel<B: Backend<f32>>(backend: &B, speed: f64, options: &Options) -> Panel {
 
         let [t, x, y, z] = &scene;
         for (i, index) in (start..end).enumerate() {
-            // Look back along the light: its direction is its space part over its time part.
             let sight = [-x[i] / t[i], -y[i] / t[i], -z[i] / t[i]];
             let color = tunnel(sight);
             let pixel = (index / columns / samples) * width + index % columns / samples;
@@ -466,7 +437,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -508,7 +478,6 @@ fn render<B: Backend<f32>>(backend: &B, options: &Options) {
                 image[to..to + width].copy_from_slice(&colors[from..from + width]);
             }
         }
-        // The ring is at 90° in the scene, where cos θs = 0, so the camera sees it at cos θ = v.
         println!(
             "  {:>6} {:>6.3}   {boosting:>10.2?}   {:>11.1e}   {:>17.1e}   {:>14.1e}   {:>12.2}×   {:>10.1}°",
             format!("{speed}c"),
@@ -529,10 +498,6 @@ fn render<B: Backend<f32>>(backend: &B, options: &Options) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// Two boosts make a rotation
-// ---------------------------------------------------------------------------------------------
-
 /// Composes a boost along e2 with one along e3 and checks the rotation hidden in the product.
 ///
 /// The product of the two rotors is a rotor like any other. Dividing out the single boost that
@@ -543,8 +508,6 @@ fn wigner<B: Backend<f32>>(backend: &B, speed_a: f64, speed_b: f64) -> f64 {
     let (a, b) = (speed_a.atanh(), speed_b.atanh());
     let composed = boost(BladeIndex::E13, b) * boost(BladeIndex::E12, a);
 
-    // The velocity the two boosts reach together, and the one boost that reaches it:
-    // (1 + u e1) / √(2 (1 + u · e1)) takes e1 to u.
     let velocity = composed.sandwich(&axis(0));
     let direct = (&velocity * axis(0) + 1.0) / (2.0 * (1.0 + velocity.get(AXES[0]))).sqrt();
     let rotation = direct.reversed() * &composed;
@@ -555,7 +518,6 @@ fn wigner<B: Backend<f32>>(backend: &B, speed_a: f64, speed_b: f64) -> f64 {
         );
     }
 
-    // On the backend: the rotation leaves time and e4 alone and turns e2 toward e3.
     let basis: Components =
         array::from_fn(|k| array::from_fn::<f32, 4, _>(|i| f32::from(u8::from(i == k))).to_vec());
     let turned = sandwich(backend, &single(&rotation), &backend.upload(&batch(&basis)));
@@ -582,8 +544,6 @@ fn wigner<B: Backend<f32>>(backend: &B, speed_a: f64, speed_b: f64) -> f64 {
         2.0 * half_angle
     );
 
-    // Without the library: multiply the two Lorentz matrices, undo the boost to their combined
-    // velocity (the first column over its time entry), and read the angle off what is left.
     let both = multiply(
         &boost_matrix([0.0, speed_b, 0.0]),
         &boost_matrix([speed_a, 0.0, 0.0]),
@@ -597,10 +557,6 @@ fn wigner<B: Backend<f32>>(backend: &B, speed_a: f64, speed_b: f64) -> f64 {
     );
     angle
 }
-
-// ---------------------------------------------------------------------------------------------
-// The rotor against a matrix
-// ---------------------------------------------------------------------------------------------
 
 /// The shortest of several runs of `work`, after 250 ms of warming up.
 fn shortest(mut work: impl FnMut() -> Components) -> (Duration, Components) {
@@ -662,7 +618,6 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
     render(backend, options);
 
     let angle = wigner(backend, 0.9, 0.9);
-    // The identity holds at any pair of speeds, not just one.
     for (a, b) in [(0.1, 0.2), (0.5, 0.99), (0.99, 0.3), (0.999, 0.999)] {
         let _ = wigner(backend, a, b);
     }

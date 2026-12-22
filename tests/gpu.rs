@@ -38,7 +38,6 @@ fn open(options: GpuOptions) -> Option<GpuBackend> {
     match GpuBackend::try_new_with_options(options) {
         Ok(gpu) => Some(gpu),
         Err(err) => {
-            // A skipped test must say so; there is no other channel for it.
             eprintln!("skipping GPU test: {err}");
             None
         }
@@ -149,7 +148,7 @@ fn pga3d_products_and_sandwiches_match_the_cpu() {
         let mut values = Values(7);
         let pga = Pga3::default();
         let (motor, point, plane, line) = (0x9669_u16, 0x6880_u16, 0x0116_u16, 0x1668_u16);
-        let len = 3_000; // more than one workgroup, not a multiple of one
+        let len = 3_000;
         for (lhs, rhs) in [
             (motor, motor),
             (motor, point),
@@ -270,7 +269,6 @@ fn dense_6d_operands_reach_the_staging_maximum() {
     };
     let mut values = Values(11);
     let metric = Dynamic::<u64>::try_new(4, 1, 1).unwrap();
-    // More than three tiles, not a multiple of one.
     let len = 100;
     let (a, b) = (
         values.batch(metric, u64::MAX, len),
@@ -301,7 +299,6 @@ fn dense_6d_operands_reach_the_staging_maximum() {
 /// reported and left out.
 fn configurations() -> Vec<(&'static str, GpuBackend)> {
     let base = base_options();
-    // A cap of zero sends every plan of 7 to 18 dimensions to the tree kernel.
     let tree = GpuOptions {
         max_specialized_entries: 0,
         ..base.clone()
@@ -397,7 +394,6 @@ where
             sparse,
         ];
         for (case, (lhs, rhs)) in cases.into_iter().enumerate() {
-            // More than three tiles, and not a whole number of them.
             let len = 100;
             let (a, b) = (
                 values.batch(metric, lhs, len),
@@ -427,7 +423,6 @@ where
             );
             if extras {
                 kept_grades(gpu, (&a, &b), case, &format!("{name}: {shape}"));
-                // A shared operand is a versor or a small value, not a dense bivector.
                 if case >= 2 {
                     by_value(gpu, (&a, &b), &format!("{name}: {shape}"));
                 }
@@ -439,10 +434,6 @@ where
 #[test]
 fn products_in_10d_and_18d_match_the_cpu_on_every_kernel() {
     for (name, gpu) in configurations() {
-        // Each new leaf plan recompiles a tree kernel with its whole library, so the products
-        // that only add plans run on the configurations whose paths differ: whole-plan shaders
-        // with the tree kernel above the cap, the tree kernel alone, and the staged kernels at
-        // the smallest budget, which splits the most.
         let extras = matches!(
             name,
             "whole-plan shaders" | "tree kernel" | "interpreted at 16 KiB"
@@ -526,7 +517,6 @@ fn split_batches_match_the_cpu() {
     for (name, options) in cases {
         let Some(gpu) = open(options) else { continue };
         let mut values = Values(31);
-        // Dense 6D values, 64 planes: 128 elements per 32 KiB buffer, so 300 make three.
         let metric = Dynamic::<u64>::try_new(4, 1, 1).unwrap();
         let (a, b) = (
             values.batch(metric, u64::MAX, 300),
@@ -548,8 +538,6 @@ fn split_batches_match_the_cpu() {
             &format!("{name}: 6D sandwich"),
         );
 
-        // 18D bivectors in buffers of 32 elements, vectors in one, their product in buffers of
-        // 8, and that times the vectors in buffers of 2.
         let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
         let (bivectors, vectors) = (
             values.batch(metric, grade(2), 100),
@@ -696,7 +684,6 @@ fn chained_products_stay_on_the_device_and_match_the_cpu() {
     let gmoved = gpu.sandwich(&gmotors, &gpoints);
     cpoints = cmotors.sandwich(&cpoints);
     assert!(gmoved.is_on_device());
-    // Unit motors and points with coordinates up to 1: the terms stay small.
     assert_close(
         &gpu.download(&gmoved),
         &cpoints,

@@ -255,7 +255,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// Panics if the batches differ in length or runtime metric.
     #[must_use]
     pub fn product(&self, op: Product, rhs: &Self) -> Self {
-        self.product_with(op, Grades::ALL, rhs, /* parallel= */ false)
+        self.product_with(op, Grades::ALL, rhs, false)
     }
 
     /// The elementwise product `op(self[i], rhs[i])`, keeping only the blades whose grade is in
@@ -281,7 +281,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// ```
     #[must_use]
     pub fn product_kept(&self, op: Product, rhs: &Self, grades: Grades) -> Self {
-        self.product_with(op, grades, rhs, /* parallel= */ false)
+        self.product_with(op, grades, rhs, false)
     }
 
     /// The elementwise geometric product.
@@ -301,7 +301,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// Panics if the batches differ in length or runtime metric.
     #[must_use]
     pub fn sandwich(&self, x: &Self) -> Self {
-        self.sandwich_with(Grades::ALL, x, /* parallel= */ false)
+        self.sandwich_with(Grades::ALL, x, false)
     }
 
     /// The elementwise sandwich `self[i] * x[i] * reverse(self[i])`, keeping only the blades
@@ -313,7 +313,7 @@ impl<T: Coefficient, M: Metric> Batch<T, M> {
     /// Panics if the batches differ in length or runtime metric.
     #[must_use]
     pub fn sandwich_kept(&self, x: &Self, grades: Grades) -> Self {
-        self.sandwich_with(grades, x, /* parallel= */ false)
+        self.sandwich_with(grades, x, false)
     }
 
     /// `op(value, rhs[i])`: the plan summed with `value` into a matrix that every element of
@@ -581,7 +581,6 @@ fn run_blocks<T: Coefficient>(
         chunks.into_par_iter().enumerate().for_each(run);
         return;
     }
-    // `for_each` like the parallel path, so both run the same closure.
     chunks.into_iter().enumerate().for_each(run);
 }
 
@@ -614,7 +613,6 @@ fn product_block<T: Coefficient, B: BladeSet>(
             continue;
         };
         let slot = |planes, slot| block_of(planes, slot, len, &range);
-        // The first entry starts the sum from zero, as the single-value product does.
         multiply_start(
             out,
             slot(lhs, first.lhs().index()),
@@ -680,9 +678,6 @@ fn matrix_block<T: Coefficient, B: BladeSet>(
         }
     }
 }
-
-// The loops below take their arrays as separate reference parameters, which tells the compiler
-// they do not overlap, so it can vectorize them.
 
 /// `out[i] = 0 + c * a[i]`: the first step of a sum, as [`multiply_start`] takes it.
 #[inline]
@@ -785,7 +780,6 @@ impl<T: Coefficient> Batch<T, Pga3> {
     pub fn from_points(points: &[Vector3<T>]) -> Self {
         let len = points.len();
         let mut planes = Vec::with_capacity(4 * len);
-        // Blade slots e123, e124, e134, e234 hold w, -z, y, -x.
         planes.extend(points.iter().map(|_| T::one()));
         planes.extend(points.iter().map(|p| -p.z));
         planes.extend(points.iter().map(|p| p.y));
@@ -911,7 +905,6 @@ mod tests {
 
     fn check<B: BladeSet>(p: u8, q: u8, r: u8) {
         let metric = Dynamic::<B>::try_new(p, q, r).unwrap();
-        // More elements than one block, so the block split is exercised.
         let (a, b) = (
             values(metric, 2 * BLOCK + 17, 1),
             values(metric, 2 * BLOCK + 17, 2),
@@ -939,7 +932,7 @@ mod tests {
         for (op, f) in single {
             let batch = batch_a.product(op, &batch_b);
             assert_eq!(
-                batch_a.product_with(op, Grades::ALL, &batch_b, /* parallel= */ true),
+                batch_a.product_with(op, Grades::ALL, &batch_b, true),
                 batch,
                 "{op:?} in parallel"
             );
@@ -1038,7 +1031,6 @@ mod tests {
         for (i, value) in values(metric, 3, 8).iter().enumerate() {
             by_value_matches_the_batch_form(value, &x, &format!("(4,1,1) value {i}"));
         }
-        // An 18D value of a rotor's shape, a scalar and the bivectors e(k+1) e(k+2), on vectors.
         let metric = Dynamic::<BladeTree<18>>::try_new(17, 1, 0).unwrap();
         let rotor = Multivector::from_blades(
             metric,
@@ -1064,7 +1056,6 @@ mod tests {
             * Motor::<f64, Pga3>::new_rotation_motor(0.3, -0.2, 1.1);
         let matrix = motor.to_homogeneous_transformation_matrices().forward;
         let points = <u16 as WordSet>::GRADE[3];
-        // Element j holds point blade j alone, so moved element j is column j of the matrix.
         let mut planes = vec![0.0; 16];
         for j in 0..4 {
             planes[j * 4 + j] = 1.0;

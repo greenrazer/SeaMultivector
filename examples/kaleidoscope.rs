@@ -83,10 +83,6 @@ type Vec3 = [f32; 3];
 /// The bivector blades, in the order a batch stores them.
 const POINT_BLADES: [BladeIndex; 3] = [BladeIndex::E12, BladeIndex::E13, BladeIndex::E23];
 
-// ---------------------------------------------------------------------------------------------
-// Lines, points and mirrors
-// ---------------------------------------------------------------------------------------------
-
 /// The line `a x + b y + c w = 0` as a vector.
 fn line(metric: Dyn3, [a, b, c]: [f64; 3]) -> Value<f64> {
     let blades = [
@@ -174,9 +170,6 @@ impl Geometry {
             line(metric, [a, b, c]),
         ];
 
-        // e23 and e13 are the points at the horizon of the picture, and turning about a point
-        // there is a slide: 1 + x, cos/sin or cosh/sinh, as `exp` finds from the bivector's
-        // square.
         let direction = point(metric, [0.8, 0.6, 0.0]);
         let view = (direction * (0.5 * shift)).exp();
         Self {
@@ -202,8 +195,6 @@ impl Geometry {
                 (cosine - angle.cos()).abs() < 1e-12,
                 "two mirrors should meet at π/{order}, not at an angle of cosine {cosine}"
             );
-            // Two reflections make a turn by twice the angle between the mirrors, so `order` of
-            // them make a full turn, which a rotor shows as -1.
             let step = m * n;
             let mut turn = step.clone();
             for _ in 1..order {
@@ -231,8 +222,6 @@ impl Geometry {
                 (unit - 1.0).abs() < 1e-12,
                 "a mirror should square to 1, not {unit}"
             );
-            // The sandwich of a point is its mirror image with the weight's sign flipped, since a
-            // reflection turns the plane over. Negated, it is the same distance past the mirror.
             for p in &points {
                 let image = -mirror.sandwich(p);
                 let (before, after) = (
@@ -245,7 +234,6 @@ impl Geometry {
                 );
             }
         }
-        // Reflections and the view's slide keep every distance of their own metric.
         let motions = self.mirrors.iter().chain([&self.view]);
         for motion in motions {
             for (p, q) in [(0, 1), (0, 2), (1, 2)] {
@@ -269,13 +257,8 @@ impl Geometry {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Points as batches
-// ---------------------------------------------------------------------------------------------
-
 /// A batch of points from their coefficients.
 fn batch(metric: Dyn3, planes: &Planes) -> Batch<f32, Dyn3> {
-    // The blade set of a batch is that of any value storing the same blades.
     let template = Value::from_blades(metric, POINT_BLADES.map(|blade| (blade, 1.0_f32)))
         .expect("e12, e13 and e23 are in the algebra");
     Batch::from_planes(metric, *template.blades(), planes[0].len(), planes.concat())
@@ -327,7 +310,6 @@ fn fold<B: Backend<f32>>(
         rounds: 0,
         elements: 0,
     };
-    // The points still on their way, and which point of `out` each one is.
     let mut current = start.clone();
     let mut ids: Vec<usize> = (0..len).collect();
     while !ids.is_empty() {
@@ -340,7 +322,6 @@ fn fold<B: Backend<f32>>(
         let mut moved = vec![false; ids.len()];
         for mirror in mirrors {
             let points = backend.upload(&batch(metric, &current));
-            // Queue both products, so a GPU runs them in one submission.
             let side =
                 backend.product_by_value_kept(Product::Outer, mirror, &points, Grades::only(3));
             let image = backend.sandwich_by_value_kept(mirror, &points, Grades::only(2));
@@ -349,7 +330,6 @@ fn fold<B: Backend<f32>>(
             out.elements += 2 * ids.len();
             for (j, id) in ids.iter().enumerate() {
                 if side[j] < -TOLERANCE * size(&current, j) {
-                    // The sandwich flips the sign of a point's weight; see `Geometry::check`.
                     for (coefficients, image) in current.iter_mut().zip(&image) {
                         coefficients[j] = -image[j];
                     }
@@ -358,7 +338,6 @@ fn fold<B: Backend<f32>>(
                 }
             }
         }
-        // A point no mirror moved is in the triangle; only the others go on.
         let mut kept = 0;
         for j in 0..ids.len() {
             for (k, coefficients) in current.iter_mut().enumerate() {
@@ -410,10 +389,6 @@ fn fold_by_hand(mirrors: &[Vec3; 3], square: f32, start: &Planes) -> Vec<u32> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// One panel
-// ---------------------------------------------------------------------------------------------
-
 const BACKGROUND: Vec3 = [0.012, 0.014, 0.02];
 const INK: Vec3 = [0.01, 0.01, 0.015];
 /// The colours toward the corner opposite each mirror.
@@ -440,7 +415,6 @@ fn colour(flips: u32, distances: [f32; 3]) -> Vec3 {
         colour = add(colour, scale(tint, distance / total));
     }
     if flips == 0 {
-        // The one triangle that is not a reflection.
         colour = mix(colour, [1.0; 3], 0.65);
     } else if flips % 2 == 1 {
         colour = scale(colour, 0.3);
@@ -535,7 +509,6 @@ fn kaleidoscope<B: Backend<f32>>(
     });
     println!("    mirrors  {}", rounded.join("   "));
 
-    // The point under each sample of the picture, in one formula for all three geometries.
     let (width, height, samples) = (options.width / 3, options.height, options.samples);
     let (columns, rows) = (width * samples, height * samples);
     let mut ids = Vec::new();
@@ -554,8 +527,6 @@ fn kaleidoscope<B: Backend<f32>>(
     }
     let len = ids.len();
 
-    // Slide the view, fold, then measure each folded point against the three mirrors. A point's
-    // square is minus its weight squared, in the metric's own sense of weight.
     let start = Instant::now();
     let weight = |points: &B::Buffer<Dyn3>| {
         backend.product_kept(Product::Geometric, points, points, Grades::only(0))
@@ -585,8 +556,6 @@ fn kaleidoscope<B: Backend<f32>>(
             side.iter().all(|s| *s >= -4.0 * TOLERANCE * scale_after),
             "a folded point is outside the triangle: {side:?} at scale {scale_after}"
         );
-        // Reflections keep a point's weight. Single precision loses some of it where the weight
-        // is small next to the coordinates, at the edge of the hyperbolic disk.
         let drift = (weight_after[i] - weight_before[i]).abs();
         assert!(
             drift <= 1e-4 * scale_before * scale_before,
@@ -603,7 +572,6 @@ fn kaleidoscope<B: Backend<f32>>(
         );
     }
 
-    // The same fold by hand, as a cross-check and an honest time to compare with.
     let rows_of = geometry.mirrors.each_ref().map(|mirror| {
         [BladeIndex::E1, BladeIndex::E2, BladeIndex::E3].map(|blade| mirror.get(blade) as f32)
     });
@@ -643,10 +611,6 @@ fn readable(time: Duration) -> String {
     format!("{:.0} ms", 1e3 * time.as_secs_f64())
 }
 
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
-
 /// Writes a 24-bit BMP, which every image viewer and browser opens.
 fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Result<()> {
     let stride = (3 * width).next_multiple_of(4);
@@ -662,7 +626,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -679,14 +642,12 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
 fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
     println!("One function, three signatures, on {name}\n");
     let start = Instant::now();
-    // The whole example: the same call, with a null, a positive and a negative e3.
     let panels = [
         kaleidoscope(backend, "2,0,1>", [2, 3, 6], options),
         kaleidoscope(backend, "3,0,0>", [2, 3, 5], options),
         kaleidoscope(backend, "2,1,0>", [2, 3, 7], options),
     ];
     let elapsed = start.elapsed();
-    // The sphere's kaleidoscope is finite: 120 triangles, the farthest 15 reflections away.
     assert!(
         panels[1].most <= 15,
         "no triangle of the sphere's (2, 3, 5) tiling is {} reflections away",

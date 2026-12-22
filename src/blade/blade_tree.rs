@@ -473,7 +473,6 @@ impl Iterator for TreeBlades<'_> {
         let k = self.leaf.trailing_zeros();
         self.leaf &= self.leaf - 1;
         self.remaining -= 1;
-        // The words of a tree only hold blades of its algebra, so no check is needed.
         Some(BladeIndex(self.upper | k))
     }
 
@@ -553,8 +552,6 @@ macro_rules! impl_blade_tree {
             }
 
             fn reverse_bits(&self) -> Self {
-                // Each chunk blade goes to its complement within its chunk, which reverses the
-                // order of the leaves and the bits of each.
                 let chunks = Chunks::of($n, [$n, 0, 0]);
                 let [_, w1, w2] = chunks.widths.map(u32::from);
                 let flip = ((1_u32 << w2) - 1) << 6 | ((1 << w1) - 1);
@@ -634,7 +631,6 @@ macro_rules! impl_blade_tree {
                 (versor, operand): (&Self, &Self),
                 (middle, output): (&Self, &Self),
             ) -> Option<Result<Rc<TreePlan>, PlanError>> {
-                // Cached under the sandwich's own operands, which determine the other two sets.
                 Some(Self::with_caches(|caches| {
                     caches.tree.borrow_mut().get_shared(
                         Op::Sandwich,
@@ -704,7 +700,6 @@ macro_rules! impl_blade_tree {
             ) -> T {
                 let chunks = Self::chunks(signature);
                 let [c0, c1, c2] = chunks.constants;
-                // The sign of x_c x_c in chunk c: its reversion sign and its negative vectors.
                 let square = |c: crate::metric::ProductConstants| {
                     <u64 as WordSet>::product_signs(BladeIndex::SCALAR, c.negative)
                 };
@@ -720,12 +715,10 @@ macro_rules! impl_blade_tree {
                         continue;
                     };
                     let (x1, x2) = upper_parts(upper);
-                    // A null vector above makes every blade of the leaf square to zero.
                     if x1 & !c1.non_null.bits() != 0 || x2 & !c2.non_null.bits() != 0 {
                         continue;
                     }
                     let (g1, g2) = (x1.count_ones(), x2.count_ones());
-                    // κ(x, x) = |x0|(|x1| + |x2|) + |x1||x2|, with the chunk signs above.
                     let constant = bit(signs1, x1) ^ bit(signs2, x2) ^ (g1 * g2 % 2 == 1);
                     let mut mask = leaf_signs;
                     if (g1 + g2) % 2 == 1 {
@@ -758,7 +751,6 @@ macro_rules! impl_blade_tree {
                     if x1 & !c1.non_null.bits() != 0 || x2 & !c2.non_null.bits() != 0 {
                         continue;
                     }
-                    // A blade times its reverse is the product of its vectors' squares.
                     let negatives = (x1 & c1.negative.bits()).count_ones()
                         + (x2 & c2.negative.bits()).count_ones();
                     let mask = if negatives % 2 == 1 { !leaf_signs } else { leaf_signs };
@@ -905,7 +897,6 @@ mod tests {
             );
             let difference = ta.difference(&tb);
             assert_eq!(model(&difference), &a - &b, "{what}: difference");
-            // A difference that empties leaves leaves no empty words behind.
             assert_eq!(
                 difference,
                 tree::<N>(&(&a - &b)),

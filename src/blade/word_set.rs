@@ -457,10 +457,10 @@ macro_rules! impl_word_set {
             const RIGHT_COMPLEMENT_SIGNS: Self = tables::right_complement_signs($dim) as $ty;
             const LEFT_COMPLEMENT_SIGNS: Self = tables::left_complement_signs($dim) as $ty;
             const DUAL_SIGNS: Self = tables::dual_signs($dim) as $ty;
-            const GRADE: [Self; 7] = truncate!($ty, tables::GRADE, /* complement= */ false);
-            const CONTAINS: [Self; 7] = truncate!($ty, tables::CONTAINS, /* complement= */ false);
-            const EXCLUDES: [Self; 7] = truncate!($ty, tables::CONTAINS, /* complement= */ true);
-            const REORDER: [Self; 7] = truncate!($ty, tables::REORDER, /* complement= */ false);
+            const GRADE: [Self; 7] = truncate!($ty, tables::GRADE, false);
+            const CONTAINS: [Self; 7] = truncate!($ty, tables::CONTAINS, false);
+            const EXCLUDES: [Self; 7] = truncate!($ty, tables::CONTAINS, true);
+            const REORDER: [Self; 7] = truncate!($ty, tables::REORDER, false);
 
             #[inline]
             fn trailing_zeros(self) -> u32 {
@@ -590,8 +590,6 @@ macro_rules! impl_word_set {
                 signature: [u8; 3],
             ) -> T {
                 let constants = ProductConstants::from_signature(signature);
-                // Only a blade times itself lands on the scalar, and only when it holds no null
-                // vector.
                 let pairs = *lhs & *rhs & Self::sub_blades(constants.non_null);
                 let signs = Self::product_signs(BladeIndex::SCALAR, constants.negative);
                 let mut out = T::zero();
@@ -651,7 +649,6 @@ impl<W: WordSet> Iterator for SetBlades<W> {
         }
         let index = self.0.trailing_zeros();
         self.0 ^= W::SCALAR << index;
-        // The bit position of a word is below 64, so the index is in range without a check.
         Some(BladeIndex(index))
     }
 
@@ -684,7 +681,6 @@ mod tests {
 
     #[test]
     fn negates_coefficients_by_grade() {
-        // {1, e1, e12}: reversion negates e12, the third coefficient.
         let set = 0b1011_u8;
         let mut coefficients = [1.0, 2.0, 3.0];
         set.negate_grades(&mut coefficients, Grades::REVERSION);

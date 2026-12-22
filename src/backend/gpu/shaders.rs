@@ -59,7 +59,7 @@ pub(super) fn bindings(with_plan: bool) -> String {
 /// The bindings and thread index of a shader with one thread per element; `n` comes from the
 /// output's length and the number of output planes.
 fn shader_header(out_planes: usize) -> String {
-    let mut s = bindings(/* with_plan= */ false);
+    let mut s = bindings(false);
     let _ = writeln!(s, "@compute @workgroup_size({WORKGROUP})");
     let _ = writeln!(
         s,

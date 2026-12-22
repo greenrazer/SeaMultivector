@@ -62,10 +62,6 @@ type Value<T> = Multivector<T, Mother>;
 type Matrix = [[f64; 4]; 4];
 type Vec3 = [f32; 3];
 
-// ---------------------------------------------------------------------------------------------
-// Points, planes and rotors
-// ---------------------------------------------------------------------------------------------
-
 /// The basis vector e(k+1).
 fn basis(k: usize) -> BladeIndex {
     BladeIndex::new(1 << k)
@@ -126,10 +122,6 @@ fn single(value: &Value<f64>) -> Value<f32> {
     .expect("the blades of a value are distinct and in its algebra")
 }
 
-// ---------------------------------------------------------------------------------------------
-// Plain matrices, to check against and to race
-// ---------------------------------------------------------------------------------------------
-
 const IDENTITY: Matrix = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -169,10 +161,6 @@ fn distance(a: [f64; 4], b: [f64; 4]) -> f64 {
     (0..4).map(|i| (a[i] - b[i]).abs()).fold(0.0, f64::max)
 }
 
-// ---------------------------------------------------------------------------------------------
-// The four motions
-// ---------------------------------------------------------------------------------------------
-
 /// A named 4 × 4 matrix `g`; the motion is `exp(t g)` for t from 0 to 1.
 struct Motion {
     name: &'static str,
@@ -181,17 +169,17 @@ struct Motion {
 
 fn motions() -> [Motion; 4] {
     let mut shear = [[0.0; 4]; 4];
-    shear[0][2] = 0.9; // x grows with z
+    shear[0][2] = 0.9;
     let grow = 2.0_f64.ln();
     let mut stretch = [[0.0; 4]; 4];
     (stretch[0][0], stretch[1][1], stretch[2][2]) = (-0.5 * grow, -0.5 * grow, 0.6 * grow);
     let mut taper = [[0.0; 4]; 4];
-    taper[3][2] = 0.45; // the fourth coordinate grows with z, as in a camera
+    taper[3][2] = 0.45;
     let mut all = [[0.0; 4]; 4];
     for g in [&shear, &stretch, &taper] {
         all = array::from_fn(|i| array::from_fn(|j| all[i][j] + 0.8 * g[i][j]));
     }
-    (all[0][1], all[1][0]) = (-1.2, 1.2); // a turn about the z axis
+    (all[0][1], all[1][0]) = (-1.2, 1.2);
     [
         Motion {
             name: "shear",
@@ -227,7 +215,6 @@ fn check(g: &Matrix) -> f64 {
     let n = [0.5, -0.3, 0.8];
     let mut worst: f64 = 0.0;
     for x in xs {
-        // A plane through x: its last coefficient is minus n · x.
         let p = [n[0], n[1], n[2], -(n[0] * x[0] + n[1] * x[1] + n[2] * x[2])];
         let (moved_point, moved_plane) = (r.sandwich(&point(x)), r.sandwich(&plane(p)));
         worst = worst.max(distance(coordinates(&moved_point), apply(&m, x)));
@@ -243,7 +230,6 @@ fn check(g: &Matrix) -> f64 {
     }
     assert!(worst < 1e-9, "the rotor and the matrix differ by {worst}");
 
-    // The line through two points moves with the same sandwich.
     let (a, b) = (point(xs[0]), point(xs[1]));
     let mut difference = r.sandwich(&(&a ^ &b)) - (r.sandwich(&a) ^ r.sandwich(&b));
     difference.simplify_epsilon(1e-9);
@@ -277,17 +263,12 @@ fn compose(first: &Matrix, second: &Matrix) -> (f64, f64) {
     let start = Instant::now();
     let mut sum = 0.0;
     for _ in 0..ROUNDS * 100 {
-        // `black_box` keeps the compiler from working the product out ahead of time.
         sum += black_box(multiply(black_box(&m2), black_box(&m1)))[3][3];
     }
     let matrices = start.elapsed().as_secs_f64() * 1e9 / f64::from(ROUNDS * 100);
     assert!(blades > 0 && sum.is_finite(), "the timed products ran");
     (rotors, matrices)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The surface: samples of a checkered cube with a ball on top
-// ---------------------------------------------------------------------------------------------
 
 /// Surface samples: where each is, the plane touching the surface there, and its colour.
 #[derive(Default)]
@@ -363,7 +344,6 @@ impl Surface {
         } else {
             (&self.points, 0.5)
         };
-        // The blade set of a batch is that of any value storing the same blades.
         let template =
             Value::<f32>::from_blades(Mother::default(), (0..8).map(|k| (basis(k), 1.0)))
                 .expect("e1 to e8 are in the algebra");
@@ -405,10 +385,6 @@ fn moved<B: Backend<f32>>(
         rows(&backend.download(&planes)),
     )
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 fn dot(a: Vec3, b: Vec3) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -469,7 +445,7 @@ impl Image {
                 self.colors[y * self.width + x] = [0.11, 0.12, 0.15];
             }
         }
-        let toward = unit([0.62, -0.7, 0.36]); // from the scene to the viewer
+        let toward = unit([0.62, -0.7, 0.36]);
         let right = unit(cross([0.0, 0.0, 1.0], toward));
         let up = cross(toward, right);
         let light = unit([0.2, -0.45, 0.87]);
@@ -477,7 +453,6 @@ impl Image {
         for ((p, plane), color) in points.iter().zip(planes).zip(colors) {
             let at = [p[0] / p[3], p[1] / p[3], p[2] / p[3] - 0.45];
             let mut normal = unit([plane[0], plane[1], plane[2]]);
-            // A plane is the same plane with its sign flipped; face the viewer.
             if dot(normal, toward) < 0.0 {
                 normal = normal.map(|c| -c);
             }
@@ -517,7 +492,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -530,10 +504,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     }
     fs::write(path, bytes)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     size: usize,
@@ -598,8 +568,8 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
     const STEPS: usize = 4;
     let motions = motions();
     let surface = Surface::new(options.size / 2);
-    let points = backend.upload(&surface.batch(/* dual= */ false));
-    let planes = backend.upload(&surface.batch(/* dual= */ true));
+    let points = backend.upload(&surface.batch(false));
+    let planes = backend.upload(&surface.batch(true));
     println!(
         "{} surface samples, each a point and the plane touching the surface there, on {name}\n",
         surface.points.len()
@@ -626,7 +596,6 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
         }
     }
 
-    // The last panel again with plain matrices: the same positions and the same normals.
     let (matrix_time, matrix_points, matrix_planes) = by_matrix(&motions[3].generator, &surface);
     let mut worst: f32 = 0.0;
     for (ours, theirs) in [(&last.0, &matrix_points), (&last.1, &matrix_planes)] {

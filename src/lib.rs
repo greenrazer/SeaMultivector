@@ -22,8 +22,10 @@ pub use backend::{GpuBackend, GpuBatch, GpuOptions, ShaderMode};
 pub use batch::{Batch, Product};
 pub use blade::{BladeIndex, BladeSet, BladeTree, Grades, SetBlades, TreeBlades, WordSet};
 pub use coefficient::Coefficient;
-// Re-exported so 0.1 code keeps compiling, with a warning at the use site.
-#[allow(deprecated)]
+#[allow(
+    deprecated,
+    reason = "the 0.1 names stay importable, warning at the use site"
+)]
 pub use compat::{
     ParseMetricError, ParseMultivectorError, SeaBasisBladeIndexLow, SeaFlectorPGA3D, SeaMotorPGA3D,
     SeaMultivector3D, SeaMultivector4D, SeaMultivector5D, SeaMultivector6D, SeaMultivectorPGA3D,

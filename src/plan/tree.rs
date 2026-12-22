@@ -190,7 +190,10 @@ where
     /// The tasks under a pair of chunk-1 words, `(word, leaves before it)` on each side, landing
     /// under output chunk-2 blades `upper` of grade `grade`, with the sign and involution from
     /// the level above.
-    #[allow(clippy::too_many_arguments)] // The state the recursion carries down one level.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the state the recursion carries down one level"
+    )]
     fn level1(
         &mut self,
         level: Level,
@@ -210,7 +213,6 @@ where
             let signs = level.signs(z);
             for x in (a & level.pairs(reversed, z)).iter() {
                 let y = x ^ z;
-                // The Koszul sign: the involution above negates odd chunk blades on the right.
                 let negative = negative ^ signs.has(x) ^ (involute && odd(y));
                 let task = (
                     a_before + (a & below(x)).count_ones(),
@@ -307,17 +309,13 @@ where
         cap,
     };
     match op {
-        // "One blade inside the other" does not split over chunks, so the inner product is the
-        // left contraction's pairs and then the right contraction's, the scalar counted once.
         Op::Inner => {
-            walk.run(Op::LeftContraction, /* skip_scalar= */ false)?;
-            walk.run(Op::RightContraction, /* skip_scalar= */ true)?;
+            walk.run(Op::LeftContraction, false)?;
+            walk.run(Op::RightContraction, true)?;
         }
         Op::Sandwich => unreachable!("sandwiches are built from two products"),
         _ => walk.run(op, false)?,
     }
-    // A stable sort keeps each output leaf's tasks in visiting order, which is ascending order of
-    // their lhs blades, and the inner product's left contractions before its right ones.
     walk.tasks.sort_by_key(|task| task.upper);
     Ok((walk.tasks, walk.entries))
 }
@@ -357,7 +355,6 @@ where
     let leaves = output_leaves(&tasks);
     let output = BladeTree::<N>::from_leaves(leaves.iter().copied());
 
-    // Pass 2: each output leaf's entries, output by output, each output's in task order.
     let (lhs_offsets, rhs_offsets) = (lhs.leaf_offsets(), rhs.leaf_offsets());
     let mut offsets = Vec::with_capacity(output.count_ones() as usize + 1);
     let mut entries: Vec<EntryOf<BladeTree<N>>> = Vec::with_capacity(count);
@@ -380,10 +377,7 @@ where
             total += ends[k];
             offsets.push(total as u32);
         }
-        entries.resize(
-            total,
-            EntryOf::<BladeTree<N>>::new(0, 0, /* negative= */ false),
-        );
+        entries.resize(total, EntryOf::<BladeTree<N>>::new(0, 0, false));
         for task in group {
             let a = lhs_offsets[task.lhs as usize] as usize;
             let b = rhs_offsets[task.rhs as usize] as usize;

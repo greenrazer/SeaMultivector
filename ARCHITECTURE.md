@@ -13,6 +13,7 @@ How Seagrass works inside. The [readme](readme.md) covers using the library; thi
 * [Sandwiches and matrices](#sandwiches-and-matrices)
 * [Beyond six dimensions: a tree of bitsets](#beyond-six-dimensions-a-tree-of-bitsets)
 * [Batches and backends](#batches-and-backends)
+* [Decision records](#decision-records)
 
 ## Blades are bit patterns
 
@@ -124,7 +125,7 @@ Every grade, sign, and "contains eₖ" mask is a single `u64` written for 6D. A 
 
 * Reversion, grade involution, and Clifford conjugation flip signs under one constant mask.
 * The dual is a bit reversal. A blade's complement has index MAX − i, with every bit flipped, and because the bitset holds exactly 2ⁿ bits, `reverse_bits()` sends position i to MAX − i. Coefficients are stored in index order, so reversing them puts each one in its complement's slot, and a sign mask finishes the job. There is no multiplication by the pseudoscalar, which is why the dual also works in degenerate metrics such as PGA, where the pseudoscalar has no inverse.
-* `exp()` uses a closed form (cosine and sine, hyperbolic cosine and sine, or 1 + x) when its argument squares to a scalar. Otherwise it halves the argument until the sum of its absolute coefficients is at most ½, which bounds every power of the argument, runs a 14-term Taylor series that is then exact to `f64` precision, and squares the result back. `log()` on PGA3D motors is closed form.
+* `exp()` uses a closed form (cosine and sine, hyperbolic cosine and sine, or 1 + x) when its argument squares to a scalar. Otherwise it halves the argument until the sum of its absolute coefficients is at most ½, which bounds every power of the argument, runs a 14-term Taylor series that is then exact to `f64` precision, and squares the result back. Each squaring about doubles the relative rounding error, so s squarings leave roughly 2ˢ ε: a PGA3D value whose coefficients sum to 91 halves 8 times, which in `f32` is a relative error near 3 × 10⁻⁵, while `f64` stays within 10⁻¹² after a handful of squarings. `log()` on PGA3D motors is closed form.
 
 ## Sandwiches and matrices
 
@@ -156,6 +157,7 @@ and each chunk part multiplies in its own six-vector algebra, whose signature is
 
 * Grade masks become one mask per leaf: a leaf under upper parts of grade G holds blades of grade G + g, so the leaf mask for a set of grades is the 6D mask of that set shifted down by G.
 * The dual reverses the tree, leaf order and the bits in each leaf, and the complement signs per leaf come from the chunk grades in the same way.
+* The scalar product needs only each blade's square. With three chunks the reordering sign of x x is κ(x, x) = |x₀|(|x₁| + |x₂|) + |x₁||x₂| swaps, where |xᵢ| is the grade of chunk part i, times each chunk's own square sign (its reversion sign and its negative vectors). A null vector in an upper part makes every blade of the leaf square to zero, so the leaf is skipped.
 * A plan lists every multiply-add, so the planner refuses plans of more than 2²⁴ entries (`PlanError::TooLarge`). An 18D trivector times a trivector has 665,856 per element; a dense value of 65 full leaves times itself has 17 million.
 * Products that keep only some grades (`product_kept`) prune the walk: an output chunk blade of grade G passes the kept grades, shifted down by G, to the levels below, a node with none left is skipped, and each leaf plan keeps only its leaf blades of the remaining grades. An 18D bivector times a bivector keeping grade 2 has 4,896 entries and 153 outputs instead of 23,409 and 3,214.
 * With one operand fixed for a whole batch, a product is a linear map of the other: summing the plan with the fixed value gives a matrix, one nonzero per plan entry for a product and the summed terms for a sandwich. An 18D rotor applied to vectors keeping grade 1 is an 18 × 18 matrix where its plan has 7,974 terms.
@@ -172,3 +174,55 @@ A `Batch` holds many values that store the same blades, kept as one array per bl
   * Above the cap, 7D to 18D plans run on the tree kernel. It compiles a signature's distinct 6D leaf plans, a few dozen for low-grade 18D products, instead of the plan, and reads each output leaf's leaf-pair tasks, one word each, with the inputs staged as above. When a product needs a leaf plan the shader lacks, the shader is rebuilt with every leaf plan seen so far, so later products of other shapes often need no new shader. Sandwiches above the cap run as two tree products, with the reverse folded into the second.
 
   Products by value run the matrix: a shader of its own for small matrices, reading the coefficients from a buffer, or the staged interpreter. A batch whose planes would pass the adapter's largest storage binding is kept in ranges of elements, a buffer each, and every product runs one dispatch per range.
+
+## Decision records
+
+The code carries no `//` comments (see `CODE_STANDARDS.md`, section 2). The reasons behind choices that a reader could not recover from the code, and that a well-meant change would break, are kept here, by the part of the crate they concern.
+
+### Plans and caches
+
+* Plan caches hold `Rc` plans rather than handing out borrows. Sandwiches, tree tasks and queued GPU work keep the plans they were built from after the cache's `RefCell` borrow ends, and after a full cache is cleared (`plan::cache::PlanCache`). The GPU backend's kernel and plan-buffer caches are `Rc` for the same reason: work queued on a kernel outlives the borrow of the cache.
+* The panicking plan lookup (`plan::lookup::with_product_plan`) does not pass its plan through a `Result`. A product of small values takes a few dozen nanoseconds, and moving the value through a `Result` costs a measurable share of that; the error goes to a `#[cold]` function that panics.
+* Sorts that order plan input are stable on purpose. `Multivector::from_blades` sums a repeated blade's values in the order they were given. The tree planner sorts tasks by output leaf alone, so each leaf's tasks stay in visiting order: ascending left blades, and the inner product's left contractions before its right ones.
+* "One blade inside the other" does not split over chunks, so a tree's inner product is the left contraction's pairs followed by the right contraction's, with the scalar pairs counted once, by the left contraction. The flat plan does the same, so both sum in one order.
+* A tree sandwich plan is cached under the sandwich's own two operands, which determine the middle and output sets, so the key needs nothing more.
+* A merged sandwich term has coefficient −2, −1, 1 or 2: each ordered triple (i, j, k) lands on exactly one output blade, so merging (i, j, k) with (k, j, i) sums at most two. The plan stores it as an `i8`, and the SIMD kernel doubles a product instead of multiplying by 2, which is exact and adds no rounding.
+
+### Exactness against the reference
+
+The hand-written reference products in `multivector::reference` are compared bit for bit where the plan sums in the same order, and with a tolerance where it cannot:
+
+* the inner product's plan sums left and right contraction pairs in one running sum, the reference sums them apart (1e-14);
+* the flattened sandwich multiplies m x m in a different order and drops blades whose terms cancel symbolically (1e-13);
+* the merged sandwich plan drops output blades whose terms cancel, the split one keeps them, so they are compared as values (1e-13).
+
+### CPU and SIMD
+
+* The CPU loops (`scale_start`, `multiply_add` and their siblings in `batch.rs`) take each array as a separate reference parameter. That tells the compiler the arrays do not overlap, which is what lets it vectorize them; folding them into one slice of planes loses that.
+* Every SIMD function that takes a `Simd` token is `#[inline(always)]`, so it is compiled into the `dispatch!` call with that instruction set's target features enabled.
+* `SimdBackend` runs products by value through the portable `Batch` matrix loops: a product by value is a matrix times a batch, with one coefficient per row entry rather than a plane, and the compiler vectorizes those loops.
+
+### GPU
+
+* Subgroups are used only when the adapter's subgroup size is fixed at 32 (`subgroup_min_size` = `subgroup_max_size` = the tile width). A row of 32 lanes then maps onto one subgroup: each lane loads one task and `subgroupShuffle` hands them out in turn. A leaf's task bounds are the same for every lane of a row, so every lane takes part in each shuffle. Adapters whose subgroup size varies or differs read tasks one at a time.
+* The tree kernel's source has no `enable subgroups;` line because naga rejects it; the device feature turns the builtins on.
+* Bindings are declared read-only wherever the kernel only reads: the specialized and matrix shaders write only their output, the staged and tree kernels write the output and the partial sums, and the reduction pass reads the partial sums and its plan. The matrix kernels read only the operand, so `run_chunked` binds the batch to both input slots.
+* Workgroup memory is zero-initialized only on browser WebGPU, which requires it. Every staged kernel writes its workgroup memory before reading it, so native backends skip the zeroing.
+* Sandwiches above the specialization cap run as two tree products rather than merged terms: merged terms grow as the square of the versor's blades, while the tree kernel runs each product at its own speed.
+
+### Metrics
+
+* `Dynamic<B>` implements `Clone`, `Copy`, `PartialEq` and the rest by hand. A derive would require the same of the blade-set type `B`, which is only a marker here, and `BladeTree` is not `Copy`.
+
+### Tolerances in tests and examples
+
+* `f32` exponentials in tests use a tolerance from the squaring count above: the value whose coefficients sum to 91 is checked to 1e-2 on coefficients as large as 66.
+* `examples/relativity.rs` allows `1e-5 + 2e-6 γ²`: `f32` keeps about 7 digits, and a boost subtracts numbers of size γ to leave 1/γ.
+* `examples/kaleidoscope.rs` allows a point's weight to drift by `1e-4` times its squared scale: reflections keep the weight, but single precision loses some of it where the weight is small next to the coordinates, at the edge of the hyperbolic disk.
+
+### Measurements in examples
+
+* The GPU benchmark makes the first, compiling call before its 250 ms warm-up: while kernels compile the GPU idles and drops its clocks, so a warm-up that started first would be spent on the compile.
+* Timed loops in the examples run once untimed, since the first run builds the plan and, on a GPU, compiles the shader.
+* The hand-written baselines re-slice their inputs to one known length before the loop, which lets the compiler drop bounds checks and vectorize.
+* The 18D trivector × trivector row stops at 8,192 elements: 665,856 multiply-adds and 21,778 outputs per element fill about 713 MB at that size.

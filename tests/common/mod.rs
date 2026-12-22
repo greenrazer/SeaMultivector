@@ -141,8 +141,10 @@ pub(crate) fn sparse_blades(
 /// Invokes `$each!(name, bits, p, q, r)` for every signature (p, q, r) from 3 to 6 dimensions,
 /// 74 in all, where `bits` is the blade-set type of that dimension and `name` is
 /// `signature_p_q_r`.
-// Unused in the test files that do not loop over signatures, as is the re-export below.
-#[allow(unused_macros)]
+#[allow(
+    unused_macros,
+    reason = "only the test files that loop over signatures use it"
+)]
 macro_rules! every_signature {
     ($each:ident) => {
         $each!(signature_3_0_0, u8, 3, 0, 0);

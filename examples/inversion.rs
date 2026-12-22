@@ -74,10 +74,6 @@ const LEVELS_4D: usize = 4;
 
 type Vec3 = [f64; 3];
 
-// ---------------------------------------------------------------------------------------------
-// Coefficients
-// ---------------------------------------------------------------------------------------------
-
 /// A coefficient type and how far its rounding may move a sphere.
 trait Scalar: Coefficient {
     /// The largest difference, in units of space, between an image and the classical formula.
@@ -104,10 +100,6 @@ fn real<T: Coefficient>(x: f64) -> T {
 fn wide<T: Coefficient>(x: T) -> f64 {
     x.to_f64().expect("f32 and f64 convert to f64")
 }
-
-// ---------------------------------------------------------------------------------------------
-// Spheres as vectors
-// ---------------------------------------------------------------------------------------------
 
 /// A sphere by its centre and radius.
 #[derive(Debug, Clone)]
@@ -195,7 +187,6 @@ fn batch<T: Coefficient, M: Metric + Default>(rows: &[Vec<f64>]) -> Batch<T, M> 
 
 /// The batch of `len` vectors with the given coefficients, one plane per basis vector.
 fn from_planes<T: Coefficient, M: Metric + Default>(len: usize, planes: Vec<T>) -> Batch<T, M> {
-    // The blade set of a batch is that of any value storing the same blades.
     let template = vector::<T, M>(&vec![T::one(); dimension::<M>()]);
     Batch::from_planes(M::default(), template.blades().clone(), len, planes)
         .expect("one plane per basis vector")
@@ -244,10 +235,6 @@ fn invert_classically(mirror: &Ball, centre: &[f64], radius: f64, image: &mut [f
     (factor * radius).abs()
 }
 
-// ---------------------------------------------------------------------------------------------
-// The starting spheres and their mirrors
-// ---------------------------------------------------------------------------------------------
-
 /// A mirror sphere, as a unit vector and as a centre and radius.
 struct Mirror {
     row: Vec<f64>,
@@ -273,7 +260,6 @@ impl Start {
     fn new<M: Metric + Default>() -> Self {
         let n = dimension::<M>() - 2;
         let count = n as f64;
-        // A regular simplex of edge 2: √2 along each axis, and an apex on the diagonal.
         let apex = (SQRT_2 + (2.0 + 2.0 * count).sqrt()) / count;
         let mut vertices: Vec<Vec<f64>> = (0..n)
             .map(|i| (0..n).map(|k| if k == i { SQRT_2 } else { 0.0 }).collect())
@@ -300,7 +286,6 @@ impl Start {
             radius: 1.0 + reach,
         });
 
-        // Unit sphere vectors touch exactly when their inner product is 1 or -1.
         let vectors: Vec<Multivector<f64, M>> =
             spheres.iter().map(|s| vector(&sphere_row(s))).collect();
         for (i, a) in vectors.iter().enumerate() {
@@ -313,7 +298,6 @@ impl Start {
             }
         }
 
-        // The sphere orthogonal to n + 1 others is the dual of their outer product.
         let mirrors = (0..n + 2)
             .map(|left_out| {
                 let mut others = vectors
@@ -348,10 +332,6 @@ impl Start {
         self.spheres.len() - 1
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The spheres found so far
-// ---------------------------------------------------------------------------------------------
 
 /// Spheres with a grid over their centres, to tell whether a sphere is already there.
 struct Packing {
@@ -407,7 +387,6 @@ impl Packing {
 
     /// Whether a sphere within the slack of this one is stored.
     fn contains(&self, centre: &[f64], radius: f64) -> bool {
-        // A centre within the slack of a cell's wall may be stored on either side of it.
         let mut cells = [[0_i64; 2]; 16];
         let mut walls = Vec::new();
         for (k, c) in centre.iter().enumerate() {
@@ -448,10 +427,6 @@ impl Packing {
         self.radii.push(radius);
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Growing the packing
-// ---------------------------------------------------------------------------------------------
 
 /// A packing and how it was found.
 struct Growth {
@@ -502,7 +477,6 @@ fn grow<T: Scalar, M: Metric + Default, B: Backend<T>>(
     for sphere in &start.spheres {
         growth.packing.push(&sphere.centre, sphere.radius);
     }
-    // The spheres added by the last level: their indices, and their vectors as a batch.
     let mut frontier: Vec<usize> = (0..start.spheres.len()).collect();
     let rows: Vec<Vec<f64>> = start.spheres.iter().map(sphere_row).collect();
     let mut spheres = batch::<T, M>(&rows);
@@ -512,7 +486,6 @@ fn grow<T: Scalar, M: Metric + Default, B: Backend<T>>(
         let len = frontier.len();
         let multiplying = Instant::now();
         let uploaded = backend.upload(&spheres);
-        // Queue every mirror first, so a GPU runs them in one submission.
         let queued: Vec<_> = mirrors
             .iter()
             .map(|mirror| invert(backend, mirror, &uploaded))
@@ -531,7 +504,6 @@ fn grow<T: Scalar, M: Metric + Default, B: Backend<T>>(
                 "the image of a vector stores every basis vector"
             );
             for (i, parent) in frontier.iter().enumerate() {
-                // The images square to 1 like their originals, so the weight on n0 is 1/r.
                 let weight = wide(planes[(n + 1) * len + i] - planes[n * len + i]);
                 let radius = 1.0 / weight.abs();
                 assert!(radius.is_finite(), "no sphere here passes through a mirror");
@@ -574,10 +546,6 @@ fn grow<T: Scalar, M: Metric + Default, B: Backend<T>>(
     growth
 }
 
-// ---------------------------------------------------------------------------------------------
-// Checks
-// ---------------------------------------------------------------------------------------------
-
 /// Walks the starting spheres through `steps` inversions, all of them in the same mirror each
 /// step, and checks from their centres and radii that every two still touch. Returns the largest
 /// gap or overlap found, as a fraction of the smaller radius.
@@ -595,7 +563,6 @@ fn touching_spheres_stay_touching<T: Scalar, M: Metric + Default, B: Backend<T>>
         spheres = backend.download(&invert(backend, &mirror, &backend.upload(&spheres)));
         let balls: Vec<Ball> = (0..spheres.len())
             .map(|i| {
-                // The images square to 1 like their originals, so the weight on n0 is 1/r.
                 let row = element(&spheres, i);
                 let weight = row[n + 1] - row[n];
                 Ball {
@@ -612,7 +579,6 @@ fn touching_spheres_stay_touching<T: Scalar, M: Metric + Default, B: Backend<T>>
                     .zip(&b.centre)
                     .map(|(a, b)| (a - b) * (a - b));
                 let distance = squares.sum::<f64>().sqrt();
-                // Side by side, or one inside the other.
                 let outside = (distance - (a.radius + b.radius)).abs();
                 let inside = (distance - (a.radius - b.radius).abs()).abs();
                 worst = worst.max(outside.min(inside) / a.radius.min(b.radius));
@@ -638,7 +604,6 @@ fn largest_spheres_do_not_overlap(packing: &Packing, outer: usize, tolerance: f6
             let (a, b) = (packing.centre(*i), packing.centre(*j));
             let squares = a.iter().zip(b).map(|(a, b)| (a - b) * (a - b));
             let distance = squares.sum::<f64>().sqrt();
-            // The enclosing sphere holds the others; any two others lie side by side.
             let gap = if *i == outer || *j == outer {
                 (packing.radii[*i] - packing.radii[*j]).abs() - distance
             } else {
@@ -689,10 +654,6 @@ fn explore<T: Scalar, M: Metric + Default, B: Backend<T>>(
     );
     (start, growth)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The sandwich against the classical formula
-// ---------------------------------------------------------------------------------------------
 
 /// The classical inversion of the spheres `(x, y, z, r)`, one array each, in the sphere of
 /// centre `o` and radius `k`, written to `out` in the same layout.
@@ -761,8 +722,6 @@ fn race<T: Scalar, B: Backend<T>>(backend: &B, start: &Start, packing: &Packing,
         })
         .collect();
 
-    // Both contenders write centres and radii into arrays that every run reuses. The sandwich
-    // itself allocates its image, since the backends have no form that writes into a buffer.
     let empty = || -> Vec<[Vec<T>; 4]> {
         let arrays = || [(); 4].map(|()| vec![T::zero(); len]);
         mirrors.iter().map(|_| arrays()).collect()
@@ -770,7 +729,6 @@ fn race<T: Scalar, B: Backend<T>>(backend: &B, start: &Start, packing: &Packing,
     let (mut by_formula, mut by_sandwich) = (empty(), empty());
     let mut best = [Duration::MAX; 3];
     let mut worst = 0.0_f64;
-    // The first run also builds the plan, and on a GPU compiles the shader.
     for run in 0..=RUNS {
         let clock = Instant::now();
         for ((o, k), out) in classical.iter().zip(&mut by_formula) {
@@ -820,7 +778,6 @@ fn race<T: Scalar, B: Backend<T>>(backend: &B, start: &Start, packing: &Packing,
         "the sandwich and the classical formula differ by {worst}"
     );
 
-    // Inverting twice in the same mirror is the identity, coefficient by coefficient.
     let once = invert(backend, &mirrors[0], &uploaded);
     let twice = backend.download(&invert(backend, &mirrors[0], &once));
     let change = (0..len)
@@ -906,7 +863,6 @@ fn through_the_centre<T: Scalar, B: Backend<T>>(backend: &B) {
         let Shape::Plane { normal, offset } = read(&element(&image, i)) else {
             panic!("the image of sphere {i} should be a plane");
         };
-        // The plane is orthogonal to the line of centres, 1/(2r) from the mirror's centre.
         let along: f64 = normal.iter().zip(&sphere.centre).map(|(a, b)| a * b).sum();
         let distance = offset * along.signum();
         assert!(
@@ -933,10 +889,6 @@ fn through_the_centre<T: Scalar, B: Backend<T>>(backend: &B) {
         );
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
 
 fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -1060,7 +1012,6 @@ fn render(packing: &Packing, outer: usize, view: &View, size: usize) -> Vec<Vec3
         }
     }
 
-    // Average each block of samples into its pixel.
     let weight = 1.0 / (SUPER * SUPER) as f64;
     let mut image = vec![[0.0; 3]; size * size];
     for (index, sample) in canvas.iter().enumerate() {
@@ -1087,7 +1038,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Vec3]) -> io::Re
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f64| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -1109,10 +1059,6 @@ fn draw(packing: &Packing, outer: usize, view: &View, size: usize, path: &str) {
         .unwrap_or_else(|error| panic!("cannot write {path}: {error}"));
     println!("    {path}: drawn in {:.1?}", clock.elapsed());
 }
-
-// ---------------------------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     size: usize,
@@ -1164,7 +1110,6 @@ fn run<T: Scalar, B: Backend<T>, S: Backend<T>>(
         "Sphere inversion as a sandwich of vectors, {} on {name}\n",
         type_name::<T>()
     );
-    // The enclosing sphere fills 0.485 of the image's side; see `render`.
     let pixel = |start: &Start| start.spheres[start.outer()].radius / (0.485 * options.size as f64);
     let flat_path = Path::new(&options.out).with_extension("");
     let flat_path = format!("{}_2d.bmp", flat_path.display());
@@ -1198,8 +1143,6 @@ fn run<T: Scalar, B: Backend<T>, S: Backend<T>>(
         &options.out,
     );
 
-    // In four dimensions the mirrors meet at arccos(1/3), which divides no half turn, so the
-    // images overlap and keep coming: the same code runs, but it draws no packing.
     explore::<T, Cga4, B>(backend, "Cga4, spheres in four dimensions", 0.0, LEVELS_4D);
 
     println!(

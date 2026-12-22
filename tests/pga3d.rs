@@ -83,9 +83,7 @@ mod camera {
     /// Original: `camera::simple_projection` and `camera::translation`.
     #[test]
     fn unrotated_camera_projects_scene_point_onto_image_plane() {
-        // (translation direction, distance, rotation axis, angle, expected screen point)
         let cases = [
-            // simple_projection
             (
                 [1.0, 1.0, 1.0],
                 0.0,
@@ -93,7 +91,6 @@ mod camera {
                 0.0,
                 Vector3::new(0.0, 1.0, 0.0),
             ),
-            // translation
             (
                 [1.0, 1.0, 0.0],
                 -3.0,
@@ -122,9 +119,7 @@ mod camera {
     /// Original: `camera::rotation` (both cases) and `camera::rotate_and_trans`.
     #[test]
     fn rotated_camera_projects_scene_point_onto_image_plane() {
-        // (translation direction, distance, rotation axis, angle, simplify, expected)
         let cases = [
-            // rotation, first case
             (
                 [0.0, 0.0, 0.0],
                 -3.0,
@@ -133,7 +128,6 @@ mod camera {
                 true,
                 Vector3::new(1.0, 0.0, 0.0),
             ),
-            // rotation, second case (the original does not simplify here)
             (
                 [0.0, 0.0, 0.0],
                 0.0,
@@ -142,7 +136,6 @@ mod camera {
                 false,
                 Vector3::new(0.0, -1.0, 0.0),
             ),
-            // rotate_and_trans
             (
                 [1.0, 1.0, 0.0],
                 -3.0,
@@ -185,7 +178,6 @@ mod camera {
         let scene_point = Multivector::<_, Pga3>::new_point(-0.08682, 0.4924, 0.00);
         let scene_point_trans = camera_trans * scene_point * camera_trans_inv;
 
-        // The original also evaluates the by-reference join and discards the result.
         let _ = &focal_point & &scene_point_trans;
 
         let mut screen_point = (focal_point & scene_point_trans) ^ image_plane;
@@ -205,7 +197,6 @@ mod multivector {
     /// Original: `create_plane_from_points`.
     #[test]
     fn join_of_three_points_is_their_plane() {
-        // (three points, expected plane as (x, y, z, w))
         let cases = [
             (
                 [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],
@@ -215,7 +206,6 @@ mod multivector {
                 [[1.0, 2.0, 3.0], [2.0, 1.0, 4.0], [2.0, 5.0, 7.0]],
                 [-7.0, -3.0, 4.0, 1.0],
             ),
-            // The original repeats the previous case verbatim.
             (
                 [[1.0, 2.0, 3.0], [2.0, 1.0, 4.0], [2.0, 5.0, 7.0]],
                 [-7.0, -3.0, 4.0, 1.0],
@@ -235,7 +225,6 @@ mod multivector {
     /// Original: `project_point_onto_plane`.
     #[test]
     fn point_projects_onto_plane() {
-        // (plane as (x, y, z, w), point, expected projection)
         let cases = [
             (
                 [1.0, 0.0, 0.0, 0.0],
@@ -280,12 +269,10 @@ mod multivector {
     #[test]
     fn motor_times_its_inverse_is_scalar_one() {
         let cases = [
-            // rotor
             Multivector::<_, Pga3>::new_motor(
                 &Multivector::<_, Pga3>::new_line(5.0, 3.0, 2.0),
                 TAU / 1.6,
             ),
-            // translator
             Multivector::<_, Pga3>::new_motor(
                 &Multivector::<_, Pga3>::new_ideal_line(2.0, 3.0, 5.0),
                 TAU / 3.2,
@@ -306,9 +293,7 @@ mod multivector {
     /// Original: second halves of `rotor` and `translator`.
     #[test]
     fn motor_conjugation_moves_point() {
-        // (motor, point, expected image)
         let cases = [
-            // rotor: half turn about z
             (
                 Multivector::<_, Pga3>::new_motor(
                     &Multivector::<_, Pga3>::new_line(0.0, 0.0, 1.0),
@@ -317,7 +302,6 @@ mod multivector {
                 Multivector::<_, Pga3>::new_point(1.0, 0.0, 0.0),
                 Vector3::new(-1.0, 0.0, 0.0),
             ),
-            // translator: 4 along x
             (
                 Multivector::<_, Pga3>::new_motor(
                     &Multivector::<_, Pga3>::new_ideal_line(1.0, 0.0, 0.0),
@@ -357,7 +341,6 @@ mod motor_matrix {
     /// Original: `translation`, first two blocks.
     #[test]
     fn translator_matrix_matches_sandwich_and_has_exact_inverse() {
-        // (point, ideal line direction, amount)
         let cases = [
             ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], TAU / 4.0),
             ([5.0, -3.0, 7.7], [1.0, 3.0, 2.0], TAU / 3.2),
@@ -411,7 +394,6 @@ mod motor_matrix {
     /// Original: `rotation`, first two blocks.
     #[test]
     fn rotor_matrix_matches_sandwich_and_has_inverse() {
-        // (point, line direction, angle)
         let cases = [
             ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], TAU / 4.0),
             ([5.0, -3.0, 7.7], [1.0, 3.0, 2.0], TAU / 3.2),
@@ -480,15 +462,11 @@ mod motor_quaternion {
     /// Original: `roll`, `pitch` and `yaw`.
     #[test]
     fn single_axis_euler_matrix_converts_to_rotation_motor() {
-        // (roll, pitch, yaw)
         let cases = [
-            // roll
             (TAU / 3.1, 0.0, 0.0),
             (-TAU / 3.1, 0.0, 0.0),
-            // pitch
             (0.0, TAU / 4.9, 0.0),
             (0.0, -TAU / 4.9, 0.0),
-            // yaw (the original checks the same angle twice)
             (0.0, 0.0, TAU / 2.8),
             (0.0, 0.0, TAU / 2.8),
         ];
@@ -502,14 +480,11 @@ mod motor_quaternion {
     /// Original: `roll_pitch`, and `pitch_yaw`, whose body repeats `roll_pitch` verbatim.
     #[test]
     fn roll_pitch_euler_matrix_converts_to_pitch_times_roll_motor() {
-        // (roll, pitch)
         let cases = [
-            // roll_pitch
             (TAU / 3.1, TAU / 4.9),
             (-TAU / 3.1, TAU / 4.9),
             (TAU / 3.1, -TAU / 4.9),
             (-TAU / 3.1, -TAU / 4.9),
-            // pitch_yaw (identical to the rows above in the original)
             (TAU / 3.1, TAU / 4.9),
             (-TAU / 3.1, TAU / 4.9),
             (TAU / 3.1, -TAU / 4.9),
@@ -526,7 +501,6 @@ mod motor_quaternion {
     /// Original: `roll_yaw`.
     #[test]
     fn roll_yaw_euler_matrix_converts_to_yaw_times_roll_motor() {
-        // (roll, yaw)
         let cases = [
             (TAU / 3.1, TAU / 2.8),
             (-TAU / 3.1, TAU / 2.8),
@@ -544,7 +518,6 @@ mod motor_quaternion {
     /// Original: `roll_pitch_yaw`.
     #[test]
     fn roll_pitch_yaw_euler_matrix_converts_to_positivized_composed_motor() {
-        // (roll, pitch, yaw)
         let cases = [
             (TAU / 4.0, TAU / 4.0, TAU / 4.0),
             (-TAU / 3.1, TAU / 4.9, TAU / 2.8),
@@ -573,7 +546,6 @@ mod motor_from_matrix {
     /// Original: `from_matrix3` (it converts a `Matrix4` despite its name).
     #[test]
     fn motor_from_rotation_matrix_moves_point_like_matrix() {
-        // (roll, pitch, yaw)
         let cases = [
             (TAU / 4.0, 0.0, 0.0),
             (0.0, TAU / 4.0, 0.0),
@@ -619,22 +591,17 @@ mod motor_sandwich_product {
     /// Original: `rotation`, `translation` and `combined`.
     #[test]
     fn motor_sandwich_operator_moves_point() {
-        // (translation direction, rotation axis, expected image of (0, 3, 2)); every case
-        // uses distance -3 and angle -TAU/4.
         let cases = [
-            // rotation
             (
                 [0.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0],
                 Vector3::new(3.0, 0.0, 2.0),
             ),
-            // translation
             (
                 [0.0, 1.0, 1.0],
                 [0.0, 0.0, 0.0],
                 Vector3::new(0.0, 0.0, -1.0),
             ),
-            // combined
             (
                 [0.0, 1.0, 1.0],
                 [0.0, 1.0, 0.0],
@@ -734,11 +701,8 @@ mod flector_matrix {
     /// Original: `basic_point` and `different_points`.
     #[test]
     fn point_matrix_reflects_through_point_like_sandwich() {
-        // (reflecting point, expected image of (1, 2, 3) in homogeneous coordinates)
         let cases = [
-            // basic_point
             ([0.0, 0.0, 0.0], Vector4::new(-1.0, -2.0, -3.0, 1.0)),
-            // different_points
             ([1.2, 3.4, 7.5], Vector4::new(1.4, 4.8, 12.0, 1.0)),
             ([0.4, 1.1, 3.1], Vector4::new(-0.2, 0.2, 3.2, 1.0)),
         ];
@@ -803,9 +767,7 @@ mod flector_from_matrix {
     #[test]
     fn normalized_flector_matrix_moves_point_like_sandwich() {
         let cases = [
-            // plane
             Multivector::<_, Pga3>::new_plane(-1.0, 2.0, 3.0, 0.0),
-            // plane + point
             Multivector::<_, Pga3>::new_plane(-3.5, 12.3, -2.5, 1e-15)
                 + Multivector::<_, Pga3>::new_point(-7.0, 5.0, 2.0),
         ];

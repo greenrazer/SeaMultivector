@@ -104,7 +104,6 @@ impl<B: Sealed> PlanBytes for Sandwich<B> {
     fn bytes(&self) -> usize {
         match self {
             Self::Merged(plan) => mem::size_of_val(&*plan.terms) + mem::size_of_val(&*plan.offsets),
-            // The first plan belongs to the product cache.
             Self::Split { second, .. } => second.bytes(),
         }
     }
@@ -133,7 +132,6 @@ impl<B: BladeSet> SandwichPlan<B> {
         second: &ProductPlan<B>,
         reversed: &[bool],
     ) -> Self {
-        // (output slot, i, j, k) with i <= k, and the sign of one triple.
         let mut triples: Vec<([u32; 4], i32)> = Vec::new();
         for (o, entries) in second.outputs().enumerate() {
             for outer in entries {
@@ -183,8 +181,6 @@ impl<B: BladeSet> SandwichPlan<B> {
                 kept.push(o as usize);
             }
             current = Some(o);
-            // Each ordered (i, j, k) lands on exactly one output blade, so a merged term sums at
-            // most two of them: the coefficient is -2, -1, 1 or 2.
             let coefficient = i8::try_from(coefficient).expect("a merged term sums two triples");
             terms.push(TermOf::<B>::new(
                 first as usize,

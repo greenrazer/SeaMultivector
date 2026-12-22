@@ -120,7 +120,6 @@ impl Chunks {
             let start = 6 * c as u8;
             let width = dim.saturating_sub(start).min(6);
             let end = start + width;
-            // The vectors of [lo, hi) that fall in this chunk.
             let within = |lo: u8, hi: u8| hi.min(end).saturating_sub(lo.max(start));
             widths[c] = width;
             signatures[c] = [within(0, p), within(p, p + q), within(p + q, dim)];

@@ -157,7 +157,6 @@ impl TreePlan {
             if word == 0 {
                 continue;
             }
-            // One-blade pairs first, keeping visiting order within each kind.
             let one_blade = |task: &&Task| {
                 lhs_words[task.lhs as usize] == 1 && rhs_words[task.rhs as usize] == 1
             };
@@ -178,7 +177,6 @@ impl TreePlan {
                     Some(&plan) => plan,
                     None => {
                         let entries = leaf_entries(task, key);
-                        // Every output of the task is outside `within`.
                         if entries.is_empty() {
                             continue;
                         }
@@ -430,7 +428,6 @@ mod tests {
                 }
                 assert_eq!(expand::<N>(&tree), expected, "case {case}");
 
-                // Within a random half of the outputs, the slots are those of the half.
                 let within = BladeTree::<N>::from_sorted(
                     flat.output()
                         .iter()

@@ -85,7 +85,6 @@ impl<W: WordSet> ProductPlan<W> {
                         lhs & rhs.left_contraction_pairs(o, constants.non_null),
                         signs,
                     );
-                    // Scalar pairs are counted once, by the left contraction.
                     if o != BladeIndex::SCALAR {
                         push_pairs(
                             lhs & rhs.right_contraction_pairs(o, constants.non_null),
@@ -185,7 +184,6 @@ impl<B: BladeSet> ProductPlan<B> {
 impl<B: Sealed> PlanBytes for ProductPlan<B> {
     fn bytes(&self) -> usize {
         let entries = mem::size_of_val(&*self.entries);
-        // The sign-grouped copy holds the same entries again.
         let copies = if cfg!(feature = "simd") { 2 } else { 1 };
         copies * (entries + mem::size_of_val(&*self.offsets))
     }

@@ -1,5 +1,5 @@
 //! Code written against 0.1 keeps compiling through the deprecated aliases and method names.
-#![allow(deprecated)] // The point of this file is to use the deprecated names.
+#![expect(deprecated, reason = "this file checks the deprecated 0.1 names")]
 
 use std::str::FromStr;
 

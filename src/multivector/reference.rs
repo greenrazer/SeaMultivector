@@ -38,7 +38,6 @@ pub(crate) fn blade_sign(x: u32, y: u32, [p, q, _]: [u8; 3]) -> i8 {
     if shared >> (p + q) != 0 {
         return 0;
     }
-    // Each vector of x passes every lower vector of y on its way into place.
     let mut swaps = 0;
     let mut higher = x >> 1;
     while higher != 0 {
@@ -85,8 +84,8 @@ pub(crate) fn plain_product<T: Coefficient, M: Metric>(
     };
     match op {
         Op::Inner => {
-            add(Op::LeftContraction, /* skip_scalar= */ false);
-            add(Op::RightContraction, /* skip_scalar= */ true);
+            add(Op::LeftContraction, false);
+            add(Op::RightContraction, true);
         }
         _ => add(op, false),
     }
@@ -317,7 +316,6 @@ pub(crate) fn sandwich_terms<W: WordSet>(
     let first_blades = *first.output();
     let output = first_blades.geometric_structure(versor, constants.non_null_count);
 
-    // (output blade, i, j, k) with i <= k -> summed integer coefficient, in sorted order.
     let mut sums = BTreeMap::<(u32, u8, u8, u8), i32>::new();
     for o in output.iter() {
         let pairs = first_blades & versor.geometric_pairs(o, constants.non_null);
@@ -464,12 +462,9 @@ mod tests {
                         &right_contraction(&a, &b),
                         &what("right"),
                     );
-                    // The plan sums the left and right contraction pairs in one running sum.
                     let inner_plan = a.inner_product(&b);
                     assert_eq!(inner_plan.blades, inner(&a, &b).blades, "{}", what("inner"));
                     assert_close(&inner_plan, &inner(&a, &b), 1e-14, &what("inner"));
-                    // The flattened sandwich multiplies in a different order and drops blades
-                    // whose terms cancel symbolically.
                     let sandwich_plan = a.sandwich_product(&b);
                     let reference = sandwich(&a, &b);
                     assert_close(&sandwich_plan, &reference, 1e-13, &what("sandwich"));
@@ -898,7 +893,6 @@ mod tests {
                 )
             };
             let (split, merged) = (run(&split), run(&merged));
-            // The merged plan drops output blades whose terms cancel; the split one keeps them.
             assert_near(&split, &merged, 1e-13, &format!("case {case}"));
         }
     }

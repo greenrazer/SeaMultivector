@@ -163,7 +163,6 @@ fn max_difference<M: Metric>(gpu: &Batch<f32, M>, cpu: &Batch<f32, M>) -> f64 {
 
 /// Times one queued GPU operation: resident throughput, GPU timestamps, and one operation with
 /// upload and readback. `run` queues the operation from uploaded operands into `out`.
-#[allow(clippy::too_many_arguments)] // The pieces of one GPU measurement.
 fn time_gpu<M: Metric>(
     workload: &'static str,
     implementation: &str,
@@ -176,8 +175,6 @@ fn time_gpu<M: Metric>(
     let n = lhs.len();
     let (a, b) = (gpu.upload(lhs), gpu.upload(rhs));
     let mut out = gpu.upload(&Batch::zeros(lhs.metric(), cpu.blades().clone(), n));
-    // The first call compiles the kernels, while the GPU idles and drops its clocks, so the
-    // warm-up starts after it.
     run(gpu, &a, &b, &mut out);
     gpu.finish();
     warm_up(|| {
@@ -468,7 +465,6 @@ fn pga_workloads(
     );
     let (dense_a, dense_b, dense_points) = (dense(&motors_a), dense(&motors_b), dense(&points));
 
-    // Motor × motor.
     let product = motors_a.geometric_product(&motors_b);
     let dense_product = dense_a.geometric_product(&dense_b);
     let w = "motor × motor";
@@ -503,7 +499,6 @@ fn pga_workloads(
     );
     competitors_motor_times_motor(w, n, &motions_a, &motions_b, rows);
 
-    // Motor applied to a point.
     let moved = motors_a.sandwich(&points);
     let dense_moved = dense_a.sandwich(&dense_points);
     let w = "motor applied to a point";
@@ -544,7 +539,6 @@ fn pga_workloads(
     }
     competitors_motor_on_point(w, n, &motions_a, &xyz, rows);
 
-    // A frame loop: every frame composes each motor with a small motion and moves each point.
     let w = "frame loop (per frame)";
     let frames = 100;
     let step = Batch::from_values(
@@ -747,7 +741,6 @@ fn competitors_motor_times_motor(
         |a, b| *a * *b,
         &mut rotor_rows,
     );
-    // Each call handled 8 elements.
     rows.extend(rotor_rows.into_iter().map(|mut m| {
         m.resident /= 8.0;
         m.n = n;
@@ -864,7 +857,7 @@ fn other_algebras(n: usize, gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measure
     };
 
     let cga = Dyn5::try_new(4, 1, 0).expect("a signature of the set's dimension");
-    let vectors = 0b0001_0000_0000_0001_0000_0001_0001_0110_u32; // e1..e5
+    let vectors = 0b0001_0000_0000_0001_0000_0001_0001_0110_u32;
     let (a, b) = (
         Batch::from_planes(cga, vectors, n, batch(u64::from(vectors), 5))
             .expect("one plane of coefficients per stored blade"),
@@ -970,7 +963,6 @@ fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>
         ("18D bivector × vector", &bivectors, &vectors, 1 << 18),
         ("18D bivector × bivector", &bivectors, &bivectors, 1 << 16),
         ("18D trivector × vector", &trivectors, &vectors, 1 << 16),
-        // 665,856 multiply-adds and 21,778 outputs per element: 8,192 elements fill 713 MB.
         ("18D trivector × trivector", &trivectors, &trivectors, 8_192),
     ];
     let mut random = Random(18);
@@ -1012,8 +1004,6 @@ fn eighteen_dimensions(gpus: &[(&str, &GpuBackend)], rows: &mut Vec<Measurement>
         }
     }
 
-    // One rotor on every vector: by value, keeping grade 1, the sandwich is an 18 × 18 matrix,
-    // and an element moves 144 bytes, 18 coefficients in and 18 out.
     let w = "18D rotor on vectors by value, grade 1";
     let kept = Grades::only(1);
     let rotor = Multivector::from_blades(
@@ -1135,7 +1125,6 @@ fn chart(rows: &[Measurement], sizes: &[usize]) -> String {
         })
         .collect();
     let all: Vec<f64> = points.iter().flatten().map(|p| p.1).collect();
-    // From the decade below the slowest point to a fifth of a decade above the fastest.
     let (y_min, y_max) = (
         all.iter().copied().fold(f64::MAX, f64::min).floor(),
         all.iter().copied().fold(f64::MIN, f64::max) + 0.2,
@@ -1186,7 +1175,6 @@ text {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var
             .join("\n"),
     );
 
-    // Legend: three columns of two rows.
     for (i, s) in series.iter().enumerate() {
         let (lx, ly) = (left + (i / 2) as f64 * 230.0, 72.0 + (i % 2) as f64 * 20.0);
         let dash = if s.cpu { " cpu" } else { "" };
@@ -1207,7 +1195,6 @@ text {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var
         );
     }
 
-    // Grid and ticks: one line per decade of throughput, one tick per batch size.
     let mut decade = y_min;
     while decade <= y_max {
         let label = match decade as i32 {
@@ -1263,7 +1250,6 @@ text {{ font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var
         (top + height - bottom) / 2.0
     );
 
-    // Lines first, then markers on top with a surface ring.
     for (s, points) in series.iter().zip(&points) {
         let path: Vec<String> = points
             .iter()
@@ -1426,7 +1412,6 @@ fn main() {
         Vec::new()
     } else {
         (specialised, interpreted) = (gpu(ShaderMode::Specialized), gpu(ShaderMode::Interpreted));
-        // Every 7D to 18D plan on the tree kernel, however small.
         tree = Some(
             GpuBackend::try_new_with_options(GpuOptions {
                 min_batch: 0,
@@ -1476,7 +1461,6 @@ fn main() {
         println!();
     }
 
-    // Tables: million elements per second with data in place, one column per batch size.
     let mut workloads: Vec<&str> = rows.iter().map(|r| r.workload).collect();
     workloads.dedup();
     let mut seen = HashSet::new();

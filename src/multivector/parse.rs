@@ -41,8 +41,6 @@ impl<T: Coefficient, M: Metric> FromStr for Multivector<T, M> {
             if index.bits() >= M::Bits::BLADES {
                 return Err(ParseError::InvalidBasisBladeForAlgebra);
             }
-            // Written values list their blades in ascending order, so while they do, only a
-            // term below the last one can repeat a blade.
             if let Some(&last) = indices.last()
                 && (index <= last || !ascending)
             {
@@ -94,7 +92,6 @@ fn parse_terms<T: Coefficient>(
     let mut i = skip_space(0);
     let mut first = true;
     while i < bytes.len() {
-        // Every term but the first needs a sign.
         let negative = match bytes[i] {
             sign @ (b'+' | b'-') => {
                 i = skip_space(i + 1);
@@ -161,7 +158,6 @@ mod tests {
             Ok(vec![(0, 1.0), (3, -2.5), (4, 1.0)])
         );
         assert_eq!(terms("+.5e123"), Ok(vec![(7, 0.5)]));
-        // `1e5` is 1 times e5, not scientific notation.
         assert_eq!(terms("1e5"), Ok(vec![(16, 1.0)]));
         assert_eq!(
             terms("2e1_10_18 - e_12"),
@@ -199,7 +195,6 @@ mod tests {
             "3>e12 + e1 + e12".parse::<Multivector<f64, Dyn3>>(),
             Err(ParseError::DuplicateBasisBlade)
         );
-        // Blades in any order are stored in index order.
         assert_eq!(
             "3>e12 + 2e1"
                 .parse::<Multivector<f64, Dyn3>>()

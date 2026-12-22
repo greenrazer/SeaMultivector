@@ -192,8 +192,6 @@ impl<T: Coefficient, M: Metric, K: Kind> SandwichProduct<Multivector<T, M>> for 
     }
 }
 
-// Sums: a sum of two values of the same kind keeps the kind; anything else is a multivector.
-
 impl<T: Coefficient, M: Metric, K: Kind> AddAssign<&Typed<T, M, K>> for Typed<T, M, K> {
     fn add_assign(&mut self, rhs: &Self) {
         self.inner += &rhs.inner;
@@ -241,8 +239,6 @@ binary_operator!([T: Coefficient, M: Metric, K: Kind] Add::add(a: Multivector<T,
 binary_operator!([T: Coefficient, M: Metric, K: Kind] Sub::sub(a: Multivector<T, M>, b: Typed<T, M, K>) -> Multivector<T, M> {
     a - &b.inner
 });
-
-// Scalars: scaling keeps every kind; adding a scalar keeps only the even kind.
 
 macro_rules! scalar_operator {
     ([$($generics:tt)*] $Lhs:ty, $Op:ident::$op:ident, $OpAssign:ident::$op_assign:ident) => {

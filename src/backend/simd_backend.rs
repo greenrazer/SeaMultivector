@@ -125,8 +125,6 @@ impl<T: Coefficient> Backend<T> for SimdBackend {
         out
     }
 
-    // A product by value is a matrix times a batch, whose portable loops the compiler
-    // vectorizes: one coefficient per row entry rather than a plane.
     fn product_by_value_kept<M: Metric>(
         &self,
         op: Product,
@@ -286,9 +284,6 @@ const PRODUCT_GROUP: usize = 8;
 /// per sign, which is as many registers as a product uses; that measured faster for sandwiches
 /// than one sum per vector over twice as many vectors.
 const SANDWICH_GROUP: usize = 4;
-
-// Every function below that takes a `Simd` token is `#[inline(always)]`, so it is compiled into
-// the `dispatch!` call with that instruction set's target features enabled.
 
 /// One block of an elementwise bilinear product. Each output is computed for the whole block
 /// before the next, a group of vectors at a time, so the block's inputs stay in the cache and each
@@ -466,7 +461,6 @@ fn sandwich_groups<S: Simd, T: Lanes, B: BladeSet>(
                     &x[term.operand().index() * len + start..][..width],
                     &m[term.second().index() * len + start..][..width],
                 );
-                // A merged term sums at most two triples: the coefficient is -2, -1, 1 or 2.
                 match term.coefficient() {
                     1 => add_triple::<S, T, false>(simd, &mut plus, factors),
                     2 => add_triple::<S, T, true>(simd, &mut plus, factors),
@@ -490,7 +484,6 @@ fn add_triple<S: Simd, T: Lanes, const DOUBLE: bool>(
 ) {
     for (g, sum) in sums.iter_mut().enumerate() {
         let fx = load::<S, T>(simd, f, g) * load::<S, T>(simd, x, g);
-        // Doubling is exact, so it adds no rounding.
         let fx = if DOUBLE { fx + fx } else { fx };
         *sum = fx.mul_add(load::<S, T>(simd, s, g), *sum);
     }
@@ -612,8 +605,6 @@ mod tests {
     fn random_structures<T: Coefficient, B: BladeSet>(backend: SimdBackend, seed: u64) {
         let mut values = Values(seed);
         let dim = B::DIM;
-        // Trees add the wider slots of their plans, which a few signatures and lengths exercise;
-        // the group and chunk boundaries are the same in every dimension.
         let (step, lens): (usize, &[usize]) = if dim <= 6 {
             (2, &[5, 2 * 256 + 17, 4_099])
         } else {
@@ -622,8 +613,6 @@ mod tests {
         for p in (0..=dim).step_by(step) {
             let metric =
                 Dynamic::<B>::try_new(p, dim - p - u8::from(p < dim), u8::from(p < dim)).unwrap();
-            // A batch shorter than one group, one that ends partway through a group, and one
-            // longer than a rayon chunk.
             for &len in lens {
                 let (lhs, rhs): (B, B) = (values.blades(), values.blades());
                 let a: Batch<T, _> = values.batch(metric, lhs.clone(), len);
@@ -670,7 +659,6 @@ mod tests {
         let metric = Dynamic::<u16>::try_new(3, 0, 1).unwrap();
         let empty = Batch::<f32, _>::zeros(metric, 0x9669, 0);
         assert!(backend.sandwich(&empty, &empty).is_empty());
-        // No stored blades: every product has an empty structure, at every length.
         let none = Batch::<f64, _>::zeros(metric, 0, 37);
         let product = backend.product(Product::Geometric, &none, &none);
         assert_eq!((product.len(), *product.blades()), (37, 0));

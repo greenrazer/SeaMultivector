@@ -106,12 +106,10 @@ mod core_multivector {
 
     #[test]
     fn parses_terms_into_canonical_blade_order() {
-        // basis_blade_set 255: all eight blades of the 3D algebra are stored, in index order.
         let a: Mv3 = parse("3", "1 + e1 + 2e2 + 3e12 + 4e3 + 5e13 + 6e23 + 7e123");
         let coefficients = [1_f32, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
         assert_eq!(blades(&a), (0..8).zip(coefficients).collect::<Vec<_>>());
 
-        // basis_blade_set 65535: all sixteen blades of the 4D algebra are stored, in index order.
         let a: Mv4 = parse(
             "4",
             "1 - e1 + 2e2 - 3e12 + 4e3 - 5e13 + 6e23 - 7e123 + 8e4 - 9e14 + 10e24 - 11e124 + 12e34 - 13e134 + 14e234 - 15e1234",
@@ -533,7 +531,6 @@ mod dual {
         );
         assert_unary::<Mv5>(m, FULL_5D, FULL_5D, |a| a.dual().undual());
 
-        // (input, expected dual), in the original order.
         let m = "3,0,2";
         let cases = [
             (

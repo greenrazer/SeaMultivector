@@ -71,8 +71,6 @@ impl<T: Coefficient, B: BladeSet> ValueMatrix<T, B> {
                     offsets.push(entries.len() as u32);
                 }
             }
-            // `(M X) reverse(M)`: an entry of the second plan times the first plan's entries of
-            // its lhs slot, each `± m[i] x[j]`.
             Sandwich::Split { first, second } => {
                 for outer_entries in second.outputs() {
                     for outer in outer_entries {

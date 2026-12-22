@@ -95,10 +95,6 @@ type Vec4 = [f64; DIM];
 type Mat4 = [[f64; DIM]; DIM];
 type Rgb = [f32; 3];
 
-// ---------------------------------------------------------------------------------------------
-// Motions and points in the algebra
-// ---------------------------------------------------------------------------------------------
-
 /// The blade whose basis vectors are the set bits of `bits`: bit k is e(k+1).
 fn blade(bits: u32) -> BladeIndex {
     BladeIndex::new(bits)
@@ -174,7 +170,6 @@ fn check_conventions() {
             "a rotor should turn axis {i} toward axis {j}, not give {turned:?}"
         );
     }
-    // A double rotation is the product of its two plane rotations, in either order.
     let (a, b) = (0.9, -2.3);
     let both = double_rotor(a, b);
     for product in [
@@ -189,7 +184,6 @@ fn check_conventions() {
             );
         }
     }
-    // It turns both planes and fixes only the origin.
     let turned = position(&both.sandwich(&point([1.0, 0.0, 1.0, 0.0])));
     assert!(
         distance(turned, [a.cos(), a.sin(), b.cos(), b.sin()]) < 1e-12,
@@ -197,13 +191,8 @@ fn check_conventions() {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// The other way: matrices
-// ---------------------------------------------------------------------------------------------
-
 /// `out[i] = a[0][i] b[0][i] + ... + a[3][i] b[3][i] + add[i]`.
 fn dot_into(a: [&[f32]; DIM], b: [&[f32]; DIM], add: Option<&[f32]>, out: &mut [f32]) {
-    // Slices of one known length let the compiler drop the bounds checks and vectorise.
     let n = out.len();
     let [a0, a1, a2, a3] = a.map(|plane| &plane[..n]);
     let [b0, b1, b2, b3] = b.map(|plane| &plane[..n]);
@@ -317,10 +306,6 @@ fn transform(a: &Mat4, x: Vec4) -> Vec4 {
     array::from_fn(|row| (0..DIM).map(|k| a[row][k] * x[k]).sum())
 }
 
-// ---------------------------------------------------------------------------------------------
-// The crowd
-// ---------------------------------------------------------------------------------------------
-
 /// A small deterministic random number generator (SplitMix64).
 struct Random(u64);
 
@@ -393,8 +378,6 @@ impl Crowd {
         let mut sizes = Vec::with_capacity(len);
         let (near, far) = camera.depth;
         for i in 0..len {
-            // The number at depth z grows as z and the picture of each shrinks as 1 / z², so
-            // every doubling of the depth covers the same share of the picture.
             let depth = random.between(near.powi(2), far.powi(2)).sqrt();
             let home = [
                 random.between(-1.1, 1.1) * camera.extent.0 * depth,
@@ -409,7 +392,6 @@ impl Crowd {
             poses.push(&translator(start) * &orientation);
             pose_matrices.set(i, &orientation_matrix, start);
 
-            // Turn the e12 and e34 planes to random ones, and move their meeting point home.
             let (planes, planes_matrix) = random.orientation();
             let (a, b) = (random.between(-0.05, 0.05), random.between(-0.05, 0.05));
             let frame = &translator(home) * &planes;
@@ -438,10 +420,8 @@ impl Crowd {
 
     /// Corner `corner` of every tesseract as a batch of points.
     fn corner_points(&self, corner: usize) -> Batch<f32, Pga4> {
-        // The blades of a batch are those of any value that stores the same ones: a point.
         let template = point([1.0; DIM]);
         let mut planes = Vec::with_capacity((DIM + 1) * self.len);
-        // Planes go in blade order: e1234, then the coordinates from the last axis to the first.
         planes.resize(self.len, 1.0);
         for axis in (0..DIM).rev() {
             let sign = coordinate(axis).1 as f32;
@@ -468,10 +448,6 @@ fn positions(points: &Batch<f32, Pga4>) -> ([Vec<f32>; DIM], f32) {
     let drift = weights.iter().fold(0.0_f32, |m, w| m.max((w - 1.0).abs()));
     (coordinates, drift)
 }
-
-// ---------------------------------------------------------------------------------------------
-// Moving the crowd, both ways
-// ---------------------------------------------------------------------------------------------
 
 /// The shortest time each part of a frame took.
 struct Times {
@@ -506,7 +482,6 @@ fn animate<B: Backend<f32>>(backend: &B, crowd: &Crowd, frames: usize, every: us
         .map(|corner| array::from_fn(|axis| crowd.corner(corner, axis)))
         .collect();
 
-    // Motors: the steps and the corners go to the backend once, and the poses stay there.
     let step = backend.upload(&crowd.step);
     let points: Vec<B::Buffer<Pga4>> = (0..CORNERS)
         .map(|corner| backend.upload(&crowd.corner_points(corner)))
@@ -514,7 +489,6 @@ fn animate<B: Backend<f32>>(backend: &B, crowd: &Crowd, frames: usize, every: us
     let mut pose = backend.upload(&crowd.pose);
     let mut next = backend.upload(&crowd.pose);
 
-    // Matrices: every array is allocated once.
     let mut pose_matrices = Matrices::zeros(len);
     pose_matrices
         .planes
@@ -545,7 +519,6 @@ fn animate<B: Backend<f32>>(backend: &B, crowd: &Crowd, frames: usize, every: us
         if !frame.is_multiple_of(every) && frame != frames {
             continue;
         }
-        // A point has grade 4 and so does a moved point; nothing else is computed.
         let start = Instant::now();
         let queued: Vec<B::Buffer<Pga4>> = points
             .iter()
@@ -659,10 +632,6 @@ fn drift<B: Backend<f32>>(backend: &B, random: &mut Random) {
     );
 }
 
-// ---------------------------------------------------------------------------------------------
-// The image
-// ---------------------------------------------------------------------------------------------
-
 /// An image that light is added to.
 struct Canvas {
     width: usize,
@@ -672,7 +641,6 @@ struct Canvas {
 
 impl Canvas {
     fn add(&mut self, x: f32, y: f32, color: Rgb) {
-        // The light is shared among the four pixels around (x, y).
         let (left, top) = (x.floor(), y.floor());
         let (fx, fy) = (x - left, y - top);
         for (dx, dy, weight) in [
@@ -701,7 +669,6 @@ impl Canvas {
             return;
         }
         let steps = length.ceil().max(1.0);
-        // Strands side by side across the line share its light.
         let strands = thickness.ceil().max(1.0);
         let across = if length > 0.0 {
             [-dy / length, dx / length]
@@ -756,7 +723,6 @@ fn draw(crowd: &Crowd, corners: &[[Vec<f32>; DIM]], camera: &Camera, canvas: &mu
                 0.5 * canvas.width as f32 + focal * seen[0] / seen[2],
                 0.5 * canvas.height as f32 - focal * seen[1] / seen[2],
             ];
-            // A corner can be two half-edges from the centre along an axis, and is typically one.
             let high = (0.7 * fourth / size).clamp(-1.0, 1.0);
             let end = if high < 0.0 { LOW } else { HIGH };
             colors[k] = array::from_fn(|c| MIDDLE[c] + high.abs() * (end[c] - MIDDLE[c]));
@@ -764,7 +730,6 @@ fn draw(crowd: &Crowd, corners: &[[Vec<f32>; DIM]], camera: &Camera, canvas: &mu
         if nearest < 0.25 * near {
             continue;
         }
-        // Far tesseracts fade, and near ones get thicker lines.
         let depth = centre[2];
         let fade = (1.2 * near / depth).powf(2.5).min(1.0);
         let thickness = (0.03 * focal / depth).clamp(0.7, 3.0);
@@ -790,7 +755,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Rgb]) -> io::Res
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&24_u16.to_le_bytes());
     bytes.extend_from_slice(&[0; 24]);
-    // Rows run bottom to top, pixels blue, green, red.
     for line in (0..height).rev() {
         for [r, g, b] in &image[line * width..(line + 1) * width] {
             let byte = |c: &f32| (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0).round() as u8;
@@ -803,10 +767,6 @@ fn write_bmp(path: &Path, width: usize, height: usize, image: &[Rgb]) -> io::Res
     }
     fs::write(path, bytes)
 }
-
-// ---------------------------------------------------------------------------------------------
-// The run
-// ---------------------------------------------------------------------------------------------
 
 struct Options {
     count: usize,
@@ -876,7 +836,6 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
         start.elapsed()
     );
 
-    // The picture needs the corners once; moving them every tenth frame is enough to time it.
     let start = Instant::now();
     let moved = animate(backend, &crowd, frames, 10);
     println!(
@@ -905,7 +864,6 @@ fn run<B: Backend<f32>>(backend: &B, name: &str, options: &Options) {
     };
     let start = Instant::now();
     draw(&crowd, &moved.corners, &camera, &mut canvas);
-    // Light adds up without limit where lines cross; this keeps it below 1.
     let image: Vec<Rgb> = canvas
         .light
         .iter()

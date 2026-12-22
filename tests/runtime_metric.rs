@@ -278,7 +278,6 @@ mod linear_operations {
         fn method_and_operator_forms_match_expected() {
             let a: Mv6 = mv(&format!("3,3>{A_6D}"));
             let b: Mv6 = mv(&format!("3,3>{B_6D}"));
-            // The trailing zero-width space is in the original fixture; the parser ignores it.
             let out: Mv6 = mv(
                 "3,3>115+115e1 -27e2 +1053e3 +1240e4 +189e5 +188e6 -87e12 +3e13 -4e14 +202e15 +168e16 +2e24 -215e25 -156e26 -351e35 -301e45 +2e124 -228e125 -144e126 -185e135 -156e145 +33e235 +83e245 -120e345 -132e356 -84e456 +194e1235 +70e1245 +4e1345 -120e1356 -72e1456 +8e2345 +108e2356 +60e2456 -36e3456 +12e12345 +96e12356 +48e12456 -24e13456 +12e23456 +12e123456",
             );

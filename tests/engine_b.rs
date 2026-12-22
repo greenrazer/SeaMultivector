@@ -329,8 +329,6 @@ mod sandwich_product {
             "3,0,1",
             |a, b| a.sandwich(b),
             &[
-                // Originally run on the 3D engine type under this 4D metric. The runtime-metric
-                // types reject a metric whose dimension differs from theirs, so it runs in 4D.
                 (
                     "1 + 2e1 + 1e12 + 2e3",
                     "  + 1e2 + 2e13 + 1e23",
@@ -605,8 +603,6 @@ mod exponentiation {
                 "-1.0374662 -2.0374662e1 +3.3594248e2 +3.3594248e12 -2.0374662e3 -2.0374662e13 +3.3594248e23 +3.3594248e123 -7.4343572e4 -7.4343572e14 +3.3594248e24 +3.3594248e124 +3.3594248e34 +3.3594248e134 +3.3594248e234 +3.3594248e1234",
                 1e-4,
             ),
-            // Coefficients sum to 91, so exp squares 8 times; f32 relative error grows to about
-            // 2^8 * eps = 3e-5, i.e. 2e-3 on the largest coefficient (66). f64 matches the reference to 1e-13.
             (
                 "1 + e1 + 2e2 + 3e12 + 4e3 + 5e13 + 6e23 + e123 + e4 + e14 + e24 + 11e124 + 12e34 + 13e134 + 14e234 + 15e1234",
                 "-0.55194051 -1.1741264e1 +2.4492923e2 +2.6862086e12 +1.2298737e3 +2.0312071e13 +3.3969575e23 +4.1677590e123 -65.721195e4 -58.232090e14 +11.593442e24 +8.7586579e124 +5.9700175e34 +15.633456e134 +31.371276e234 +35.317598e1234",

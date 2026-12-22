@@ -31,8 +31,6 @@ pub struct Dynamic<B> {
     bits: PhantomData<B>,
 }
 
-// Written out rather than derived: a derive would ask the same of the blade-set type, and a
-// `BladeTree` is not `Copy`.
 impl<B> Clone for Dynamic<B> {
     fn clone(&self) -> Self {
         *self

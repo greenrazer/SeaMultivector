@@ -84,7 +84,6 @@ impl<T: Coefficient> Motor<T, Pga3> {
     /// let p = first_rotate.apply(&Multivector::<f64, Pga3>::new_point(1.0, 0.0, 0.0));
     /// assert!((p.point_to_euclidean() - Vector3::new(1.0, 1.0, 0.0)).norm() < 1e-12);
     /// ```
-    #[allow(clippy::too_many_arguments)] // Three translation and three rotation components.
     #[must_use]
     pub fn new_combined_motor(
         x: T,
@@ -118,7 +117,10 @@ impl<T: Coefficient> Motor<T, Pga3> {
 
     /// A motor from its eight coefficients, `qw + qx e12 + qy e13 + qz e23` plus
     /// `dx e14 + dy e24 + dz e34 + dw e1234`.
-    #[allow(clippy::too_many_arguments)] // The eight coefficients of a motor.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the eight coefficients of a motor"
+    )]
     #[must_use]
     pub fn from_combined_quaternion(
         dx: T,
@@ -290,14 +292,14 @@ impl<T: Coefficient> Motor<T, Pga3> {
         let ([rw, rx, ry, rz], [tx, ty, tz, tw]) = self.quaternion_parts();
         let (zero, one, two) = (T::zero(), T::one(), coefficient::constant::<T>(2.0));
 
-        #[rustfmt::skip] // Matrix layout.
+        #[rustfmt::skip]
         let a = Matrix4::new(
             one - two * (ry * ry + rz * rz), two * rx * ry, two * rx * rz, two * (ry * tz - rz * ty),
             two * rx * ry, one - two * (rx * rx + rz * rz), two * ry * rz, two * (rz * tx - rx * tz),
             two * rx * rz, two * ry * rz, one - two * (rx * rx + ry * ry), two * (rx * ty - ry * tx),
             zero, zero, zero, one,
         );
-        #[rustfmt::skip] // Matrix layout.
+        #[rustfmt::skip]
         let b = Matrix4::new(
             zero, -two * rz * rw, two * ry * rw, two * (rw * tx - rx * tw),
             two * rz * rw, zero, -two * rx * rw, two * (rw * ty - ry * tw),

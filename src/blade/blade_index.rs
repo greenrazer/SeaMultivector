@@ -195,7 +195,6 @@ impl BladeIndex {
             if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(ParseError::InvalidBasisVector);
             }
-            // Only a number too long for a u32 fails to parse, and it is above 18 too.
             number
                 .parse()
                 .map_err(|_| ParseError::InvalidBasisVectorOutOfRange)
@@ -349,7 +348,6 @@ mod tests {
             ("1_10_18", 1 | 1 << 9 | 1 << 17),
             ("_12", 1 << 11),
             ("_1_2", 0b11),
-            // Never written, since every vector is below 10, but read.
             ("1_2", 0b11),
             ("9_10", 1 << 8 | 1 << 9),
         ];

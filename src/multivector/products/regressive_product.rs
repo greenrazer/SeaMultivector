@@ -53,7 +53,6 @@ mod tests {
                 let value = |state: &mut u64| {
                     let blades: Vec<_> = (0..12)
                         .map(|k| {
-                            // Mostly blades of high grade, which meet in low grades.
                             let bits = all & !(1 << (next(state) % u64::from(N)));
                             (
                                 BladeIndex::new(bits & (next(state) as u32 | !0xf)),

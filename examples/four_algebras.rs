@@ -48,7 +48,6 @@ fn main() {
         "algebra", "generator B", "B²", "exp", "x"
     );
 
-    // Rotation by 90 degrees in the e12 plane: e1 turns into -e2 (counterclockwise from e2 to e1).
     let rotated = row::<Dyn3>("Euclidean (3,0,0)", "3>e12", "3>e1", FRAC_PI_2);
     assert_eq!(
         rotated.to_string(),
@@ -56,7 +55,6 @@ fn main() {
         "a quarter turn from e2 toward e1 takes e1 to -e2"
     );
 
-    // Translation by 2 along x: the ideal line e14 squares to zero.
     let moved = row::<Dyn4>("Projective (3,0,1)", "3,0,1>e14", "3,0,1>e123", 2.0);
     assert_eq!(
         moved.to_string(),
@@ -64,7 +62,6 @@ fn main() {
         "the origin moved 2 along x is the point (2, 0, 0)"
     );
 
-    // A boost with rapidity ln 2 (velocity 0.6c): the time vector e1 picks up an e2 part.
     let boosted = row::<Dyn4>("Spacetime (1,3,0)", "1,3>e12", "1,3>e1", 2f64.ln());
     assert_eq!(
         boosted.to_string(),
@@ -77,10 +74,6 @@ fn main() {
         "boosts preserve the interval"
     );
 
-    // A dilation about the origin: e45 is n_o ^ n_inf up to scale and squares to +1. The point
-    // (1, 0, 0) is e1 + n_inf / 2 + n_o = e1 + e5, with n_inf = e4 + e5 and n_o = (e5 - e4) / 2.
-    // The result is a multiple of the point (e^-t, 0, 0); dividing by its weight -(x · n_inf)
-    // gives the coordinate.
     let dilated = row::<Dyn5>("Conformal (4,1,0)", "4,1>e45", "4,1>e1 + e5", 2f64.ln());
     let weight = dilated.get(BladeIndex::E5) - dilated.get(BladeIndex::E4);
     let x = dilated.get(BladeIndex::E1) / weight;

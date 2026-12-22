@@ -82,14 +82,14 @@ impl<T: Coefficient> Flector<T, Pga3> {
         let sx = -self.get(BladeIndex::E234);
         let (zero, one, two) = (T::zero(), T::one(), coefficient::constant::<T>(2.0));
 
-        #[rustfmt::skip] // Matrix layout.
+        #[rustfmt::skip]
         let a = Matrix4::new(
             two * (hy * hy + hz * hz) - one, -two * hx * hy, -two * hx * hz, two * (sx * sw - hx * hw),
             -two * hx * hy, two * (hx * hx + hz * hz) - one, -two * hy * hz, two * (sy * sw - hy * hw),
             -two * hx * hz, -two * hy * hz, two * (hx * hx + hy * hy) - one, two * (sz * sw - hz * hw),
             zero, zero, zero, one,
         );
-        #[rustfmt::skip] // Matrix layout.
+        #[rustfmt::skip]
         let b = Matrix4::new(
             zero, two * hz * sw, -two * hy * sw, two * (hy * sz - hz * sy),
             -two * hz * sw, zero, two * hx * sw, two * (hz * sx - hx * sz),

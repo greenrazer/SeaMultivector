@@ -158,7 +158,6 @@ macro_rules! test_signature {
 
 every_signature!(test_signature);
 
-// Euclidean 18D, the conformal model of 16D space, and quadric conformal geometric algebra.
 test_signature!(signature_18_0_0, BladeTree<18>, 18, 0, 0);
 test_signature!(signature_17_1_0, BladeTree<18>, 17, 1, 0);
 test_signature!(signature_9_6_0, BladeTree<15>, 9, 6, 0);

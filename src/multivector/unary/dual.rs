@@ -72,14 +72,14 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn dual(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.apply_dual_signs(/* inverse= */ false);
+        out.apply_dual_signs(false);
         out
     }
 
     /// Replaces the value with its [`dual`](Self::dual).
     pub fn dualize(&mut self) {
         self.poincare_dualize();
-        self.apply_dual_signs(/* inverse= */ false);
+        self.apply_dual_signs(false);
     }
 
     /// The inverse of [`dual`](Self::dual): `self * I` without null vectors, the left complement
@@ -87,14 +87,14 @@ impl<T: Coefficient, M: Metric> Multivector<T, M> {
     #[must_use]
     pub fn undual(&self) -> Self {
         let mut out = self.poincare_dual();
-        out.apply_dual_signs(/* inverse= */ true);
+        out.apply_dual_signs(true);
         out
     }
 
     /// Replaces the value with its [`undual`](Self::undual).
     pub fn undualize(&mut self) {
         self.poincare_dualize();
-        self.apply_dual_signs(/* inverse= */ true);
+        self.apply_dual_signs(true);
     }
 
     fn apply_dual_signs(&mut self, inverse: bool) {
@@ -163,7 +163,6 @@ mod tests {
                     "{what}: left"
                 );
                 if r == 0 {
-                    // I⁻¹ is ±I, as I I = ±1.
                     let square = pseudoscalar.geometric_product(&pseudoscalar).scalar();
                     let inverse = &pseudoscalar * square;
                     assert_eq!(x.dual(), x.geometric_product(&inverse), "{what}: dual");
@@ -176,7 +175,6 @@ mod tests {
                     assert_eq!(x.dual(), x.right_complemented(), "{what}: dual");
                 }
             }
-            // The undual of the dual is the value, for sums of blades too.
             let blades: Vec<_> = (0..20)
                 .map(|k| (BladeIndex::new(rng.next() as u32 & all), f64::from(k) - 7.5))
                 .collect();

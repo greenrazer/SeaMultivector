@@ -159,8 +159,6 @@ pub(super) fn layout(plan: &TreePlan, ids: &[u32], outputs: u32, budget: u32) ->
             });
             continue;
         }
-        // Split-K: cut the leaf's tasks into pieces whose input leaves fit, each writing partial
-        // sums of every output of the leaf.
         let first_row = partial_rows;
         let mut pieces = 0;
         let mut start = leaf.start;
@@ -258,7 +256,6 @@ pub(super) fn layout(plan: &TreePlan, ids: &[u32], outputs: u32, budget: u32) ->
         }
         words[at + 4] = record;
     }
-    // The closing record: where the last record's tasks end.
     let r = records_at + 3 * record as usize;
     words[r + 1] = tasks.len() as u32;
     words[4] = tasks.len().saturating_sub(1) as u32;
@@ -287,7 +284,6 @@ pub(super) fn shader(library: &[LeafPlan], budget: u32, subgroups: bool) -> Stri
     let staged = budget * TILE;
     let copies = budget.div_ceil(ROWS);
     let mut s = String::new();
-    // naga rejects `enable subgroups;`: the device feature turns the builtins on.
     s.push_str(&bindings_u32());
     let _ = writeln!(
         s,
@@ -337,7 +333,6 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) groups: v
     for k in 0..sums {
         let _ = writeln!(s, "        var acc{k} = 0.0;");
     }
-    // One-blade pairs: one signed product into the leaf's first output each.
     let one_blade = format!(
         "                let x = s[(w & 1023u) * {TILE}u + lane] * s[((w >> 10u) & 1023u) * {TILE}u + lane];
                 acc0 += select(x, -x, (w & 0x100000u) != 0u);
@@ -374,8 +369,6 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) groups: v
     }
     body.push_str("                    default: {}\n                }\n");
     if subgroups {
-        // Each lane loads one task of 32, and the row hands them out in turn. The leaf's bounds
-        // are the same for every lane of the row, so every lane takes part in each shuffle.
         let _ = write!(
             s,
             "        for (var base = start; base < general; base += {TILE}u) {{
@@ -426,7 +419,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) groups: v
 
 /// The bindings of the tree kernel, whose plan is an array of `u32`.
 fn bindings_u32() -> String {
-    let mut s = shaders::bindings(/* with_plan= */ false);
+    let mut s = shaders::bindings(false);
     s.push_str("@group(0) @binding(3) var<storage, read> plan: array<u32>;\n");
     s
 }
@@ -462,7 +455,6 @@ mod tests {
             assert_eq!(tasks, plan.tasks.len(), "budget {budget}");
             let split = layout.reductions.len();
             assert_eq!(split > 0, budget < 306, "budget {budget}: split outputs");
-            // Groups stage at most the budget and cover the records in order, once each.
             let mut next = 0;
             for g in 0..layout.groups as usize {
                 let at = words[1] as usize + 6 * g;
@@ -479,7 +471,6 @@ mod tests {
             }
             let records = (words[3] - words[2]) / 3 - 1;
             assert_eq!(next, records, "budget {budget}: every record in a group");
-            // Every output leaf is written once: its whole outputs, or reduced from pieces.
             let written: u32 = (0..records as usize)
                 .map(|r| words[words[2] as usize + 3 * r + 1])
                 .filter(|head| head >> 31 == 0)
@@ -498,7 +489,7 @@ mod tests {
         let first = library.ids(&plan).unwrap();
         assert_eq!(library.plans.len(), plan.leaf_plans.len());
         assert_eq!(library.ids(&plan).unwrap(), first);
-        let source = shader(&library.plans, 384, /* subgroups= */ true);
+        let source = shader(&library.plans, 384, true);
         assert!(source.contains("case 13u"));
         assert!(!b.is_empty());
     }

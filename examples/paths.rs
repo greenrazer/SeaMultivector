@@ -57,10 +57,6 @@ const DIM: usize = 18;
 /// The chance a randomised method may miss a path that exists.
 const MISS: f64 = 1e-6;
 
-// ---------------------------------------------------------------------------------------------
-// Exact arithmetic in floating point
-// ---------------------------------------------------------------------------------------------
-
 /// A coefficient type used as the integers modulo a prime.
 ///
 /// A float counts without gaps up to 2 to the power of its mantissa bits. A product of a vertex's
@@ -119,10 +115,6 @@ impl Random {
         self.next() % bound
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Graphs
-// ---------------------------------------------------------------------------------------------
 
 /// A directed graph; an undirected edge is an arc each way.
 struct Graph {
@@ -219,10 +211,6 @@ enum Answer {
     GaveUp,
 }
 
-// ---------------------------------------------------------------------------------------------
-// The exterior algebra
-// ---------------------------------------------------------------------------------------------
-
 /// The number of independent runs after which a method that misses a path with probability
 /// `miss` per run misses it with probability below [`MISS`].
 fn runs_needed(miss: f64) -> f64 {
@@ -236,7 +224,6 @@ fn vertex_vectors<T: Exact>(
     random: &mut Random,
 ) -> Batch<T, Grassmann> {
     let basis = (0..length).map(|i| (BladeIndex::new(1 << i), T::one()));
-    // The blade set of a batch is that of any value storing the same blades.
     let template = Multivector::<T, Grassmann>::from_blades(Grassmann::default(), basis)
         .expect("e1 to e18 are in the algebra");
     let planes = (0..length * vertices)
@@ -266,7 +253,6 @@ fn gather<T: Exact>(
             *residue = coefficient.residue();
         }
         for (sources, weights) in graph.incoming.iter().zip(weights) {
-            // Each term is below 2⁴⁸, so a vertex would need 65,536 arcs to overflow.
             let sum: u64 = sources
                 .iter()
                 .zip(weights)
@@ -304,13 +290,11 @@ fn walk_sum_is_nonzero<T: Exact, B: Backend<T>>(
         })
         .collect();
     let on_backend = backend.upload(&vectors);
-    // A walk of one vertex is that vertex's vector.
     let mut walks = vectors;
     for _ in 1..length {
         let reached = backend.upload(&gather(graph, &weights, &walks));
         walks = backend.download(&backend.product(Product::Outer, &on_backend, &reached));
     }
-    // Only e1...length is left, one coefficient per vertex.
     let total: u64 = walks.planes().iter().map(|c| c.residue()).sum();
     !total.is_multiple_of(T::PRIME)
 }
@@ -334,10 +318,6 @@ fn exterior_algebra<T: Exact, B: Backend<T>>(
     }
     Answer::NoPath
 }
-
-// ---------------------------------------------------------------------------------------------
-// The two other methods
-// ---------------------------------------------------------------------------------------------
 
 /// Depth-first search over every simple path.
 struct Search<'graph> {
@@ -464,10 +444,6 @@ fn colour_coding(
     (Answer::NoPath, start.elapsed())
 }
 
-// ---------------------------------------------------------------------------------------------
-// The comparison
-// ---------------------------------------------------------------------------------------------
-
 /// The three methods must agree on small random graphs, where all of them finish.
 fn check<T: Exact, B: Backend<T>>(backend: &B, random: &mut Random) -> usize {
     let far = Instant::now() + Duration::from_secs(3600);
@@ -542,7 +518,6 @@ fn row<T: Exact, B: Backend<T>>(
     if *searching {
         let start = Instant::now();
         let found = depth_first_search(graph, length, start + budget);
-        // How long the search would need is not known, only that the budget was not enough.
         search = match found {
             Answer::GaveUp => "gave up".to_owned(),
             _ => cell(found, start.elapsed()),

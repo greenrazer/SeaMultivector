@@ -213,7 +213,6 @@ fn split(kind: Kind, terms: &[FlatTerm], budget: u32) -> Vec<Range<usize>> {
 /// Within a group the units are dealt to rows by their word count, the longest first and each to
 /// the row with the least work so far, so that the rows finish together.
 pub(super) fn layout(kind: Kind, outputs: &[Vec<FlatTerm>], budget: u32) -> Layout {
-    // Units of work: whole outputs, or the pieces of outputs too wide to stage.
     let mut units: Vec<(Dest, &[FlatTerm])> = Vec::new();
     let mut reductions = Vec::new();
     let mut partial_rows = 0;
@@ -272,7 +271,6 @@ pub(super) fn layout(kind: Kind, outputs: &[Vec<FlatTerm>], budget: u32) -> Layo
                 .iter_mut()
                 .min_by_key(|(load, _)| *load)
                 .expect("a workgroup has rows");
-            // A unit costs its words plus the store.
             *load += units[u].1.len() + 1;
             row.push(u);
         }
@@ -359,7 +357,6 @@ pub(super) fn interpreter(kind: Kind, budget: u32) -> String {
 "
         ),
     };
-    // A record's words, four at a time into two running sums; a matrix entry takes two words.
     let sums = match kind {
         Kind::Product | Kind::Sandwich => {
             "        for (; w + 4u <= record.z; w += 4u) {
@@ -388,7 +385,7 @@ pub(super) fn interpreter(kind: Kind, budget: u32) -> String {
     };
     let staged = budget * TILE;
     let copies = budget.div_ceil(ROWS);
-    let mut s = shaders::bindings(/* with_plan= */ true);
+    let mut s = shaders::bindings(true);
     let _ = writeln!(
         s,
         "@group(0) @binding(4) var<storage, read_write> part: array<f32>;"
@@ -518,7 +515,6 @@ mod tests {
 
     #[test]
     fn wide_outputs_are_split_into_partial_sums() {
-        // One output reading 40 planes of each operand, with a budget of 16.
         let outputs: Vec<Vec<_>> = vec![(0..40).map(|k| term(k, k)).collect()];
         let layout = layout(Kind::Product, &outputs, 16);
         assert_eq!(layout.partial_rows, 5);

@@ -103,10 +103,6 @@ fn cast<T: Coefficient>(x: f64) -> T {
     T::from(x).expect("f32 and f64 hold every f64, rounded")
 }
 
-// ---------------------------------------------------------------------------------------------
-// Functions of one variable, as Taylor series
-// ---------------------------------------------------------------------------------------------
-
 /// The Taylor coefficients g⁽ᵏ⁾(x) / k! of a function at a point, for k from 0 to 9.
 type Series = [f64; VARIABLES + 1];
 
@@ -146,7 +142,6 @@ impl Function {
             series[k] = match self {
                 Self::Exp => previous / order,
                 Self::Reciprocal => -previous / x,
-                // The binomial series: (1/2 choose k) x^(1/2 - k).
                 Self::Sqrt => previous * (1.5 - order) / (order * x),
                 Self::Ln if k == 1 => 1.0 / x,
                 Self::Ln => -previous * (order - 1.0) / (order * x),
@@ -157,10 +152,6 @@ impl Function {
         series
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Three kinds of number
-// ---------------------------------------------------------------------------------------------
 
 /// What a function needs from its numbers. The functions below are written once against this
 /// trait and run on plain `f64` (for finite differences), on one multivector, and on a batch of
@@ -324,7 +315,6 @@ impl<T: Coefficient, B: Backend<T>> Number for Many<'_, T, B> {
             batch(Blades::scalar(), len, plane)
         };
 
-        // The scalars are the first plane; the rest is n.
         let stored = values.blades().difference(&Blades::scalar());
         let skipped = values.planes().len() - stored.count_ones() as usize * len;
         let order = variables(&stored);
@@ -364,10 +354,6 @@ fn seed_many<'backend, T: Coefficient, B: Backend<T>>(
         }
     })
 }
-
-// ---------------------------------------------------------------------------------------------
-// The two functions, each written once
-// ---------------------------------------------------------------------------------------------
 
 /// The spring constant of the trap.
 const STIFFNESS: f64 = 0.8;
@@ -420,10 +406,6 @@ fn neuron<N: Number>(x: &[N; VARIABLES]) -> N {
         .shift(1.0)
         .apply(Function::Reciprocal)
 }
-
-// ---------------------------------------------------------------------------------------------
-// Exact references, derived by hand
-// ---------------------------------------------------------------------------------------------
 
 /// The mixed derivative of [`potential`] in the variables of `subset`.
 ///
@@ -555,10 +537,6 @@ fn small(error: f64) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Finite differences in plain f64
-// ---------------------------------------------------------------------------------------------
-
 /// The mixed derivative in the variables of `subset` by central differences of step `h`: every
 /// variable of the subset moves to xi + h and xi - h, which is 2ᵐ evaluations for m variables.
 fn central_difference(f: impl Fn(&Point) -> f64, point: &Point, subset: usize, h: f64) -> f64 {
@@ -574,7 +552,6 @@ fn central_difference(f: impl Fn(&Point) -> f64, point: &Point, subset: usize, h
         for (j, i) in members[..order].iter().enumerate() {
             moved[*i] += if corner >> j & 1 == 1 { h } else { -h };
         }
-        // Each variable moved down contributes a factor -1.
         let downs = order - corner.count_ones() as usize;
         total += if downs.is_multiple_of(2) {
             f(&moved)
@@ -603,7 +580,6 @@ fn all_central_differences(f: impl Fn(&Point) -> f64, point: &Point, h: f64) -> 
             f(&moved)
         })
         .collect();
-    // Along variable i, replace (f at xi, at xi + h, at xi - h) by (f, its difference, unused).
     let mut stride = 1;
     for _ in 0..VARIABLES {
         for start in (0..GRID).step_by(3 * stride) {
@@ -613,7 +589,6 @@ fn all_central_differences(f: impl Fn(&Point) -> f64, point: &Point, h: f64) -> 
         }
         stride *= 3;
     }
-    // The derivative of a subset is at the cell with digit 1 for its variables and 0 elsewhere.
     (0..SUBSETS)
         .map(|subset| {
             let cell = (0..VARIABLES)
@@ -623,10 +598,6 @@ fn all_central_differences(f: impl Fn(&Point) -> f64, point: &Point, h: f64) -> 
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------------------------
-// The report
-// ---------------------------------------------------------------------------------------------
 
 /// The result of the fastest of `runs` runs, and its time.
 fn fastest<R>(runs: usize, mut run: impl FnMut() -> R) -> (R, Duration) {
@@ -795,7 +766,6 @@ fn functions_of_one_variable() {
         "\nThe other functions of one variable, all {SUBSETS} derivatives of each, u = w · x + b:"
     );
 
-    // tan' = 1 + tan².
     let tangent = u
         .apply(Function::Sin)
         .mul(&u.apply(Function::Cos).apply(Function::Reciprocal));
@@ -805,20 +775,17 @@ fn functions_of_one_variable() {
         &derivatives(&[1.0, 0.0, 1.0], u0.tan()),
     );
 
-    // The derivative of ln(1 + exp(u)) is the logistic function.
     let softplus = u.apply(Function::Exp).shift(1.0).apply(Function::Ln);
     let logistic = logistic_orders(u0);
     let mut orders = [u0.exp().ln_1p(); VARIABLES + 1];
     orders[1..].copy_from_slice(&logistic[..VARIABLES]);
     report("ln(1 + exp(u))", &softplus, &orders);
 
-    // Every derivative of exp(u / 2) is a power of 1/2 times itself.
     let half = (0.5 * u0).exp();
     let orders: Series = array::from_fn(|m| half * 0.5_f64.powi(m as i32));
     let root = u.apply(Function::Exp).apply(Function::Sqrt);
     report("sqrt(exp(u)) = exp(u / 2)", &root, &orders);
 
-    // The library's exponential: a 14-term series after halving the argument, then squarings.
     let halved = u.scale(0.5);
     let (library, library_time) = fastest(20, || halved.exp());
     let (_, series_time) = fastest(20, || halved.apply(Function::Exp));
@@ -871,7 +838,6 @@ fn against_finite_differences(output: &Value, pass: Duration) {
         );
     }
 
-    // All 512 from one grid of evaluations, at the step with the smallest largest error.
     let worst = |all: &[f64]| {
         (0..SUBSETS)
             .map(|subset| {
@@ -994,7 +960,6 @@ fn batch_row<T: Coefficient>(
         }
     }
 
-    // The same points one value at a time, and by finite differences, on a sample of them.
     let sample = &points[..points.len().min(32)];
     let (_, one_by_one) = fastest(3, || {
         for point in sample {

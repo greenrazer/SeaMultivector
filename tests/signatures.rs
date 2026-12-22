@@ -154,7 +154,6 @@ impl Algebra {
         if self.degenerate {
             return self.right_complement(x);
         }
-        // I I is ±1, so I⁻¹ = (I I) I.
         let full = self.pseudoscalar();
         let mut inverse = vec![0.0; self.blades()];
         inverse[full] = self.factor(full, full);
@@ -268,7 +267,6 @@ fn assert_matches<M: Metric>(actual: &Multivector<f64, M>, expected: &[f64], wha
 fn check<M: Metric>(metric: M) {
     let (p, q, r) = (metric.positive(), metric.negative(), metric.zero());
     let algebra = Algebra::new(p, q, r);
-    // Fewer cases in higher dimensions, where each value already holds up to 64 blades.
     let cases = [0, 0, 0, 60, 40, 20, 10][algebra.dim as usize];
     let mut rng =
         Rng(0x9e37_79b9_7f4a_7c15 ^ (u64::from(p) << 16 | u64::from(q) << 8 | u64::from(r)));
